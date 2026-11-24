@@ -59,7 +59,42 @@ export const testSupabaseConnection = async (): Promise<{
 };
 
 /**
+ * ค้นหาข้อมูลประวัติการสแกนล่าสุดของสินค้านั้นจากตาราง scan_audit_logs
+ */
+export const fetchLastScanHistory = async (code: string): Promise<{
+  lastQty?: number;
+  lastSavedAt?: string;
+  lastComment?: string;
+} | null> => {
+  if (!isSupabaseConfigured) return null;
+
+  try {
+    const clean = code.trim();
+    const { data, error } = await supabase
+      .from('scan_audit_logs')
+      .select('quantity, comment, saved_at, scanned_at')
+      .or(`scanned_code.eq.${clean},item_code.eq.${clean}`)
+      .order('saved_at', { ascending: false })
+      .limit(1);
+
+    if (error || !data || data.length === 0) {
+      return null;
+    }
+
+    const row = data[0];
+    return {
+      lastQty: row.quantity !== null ? Number(row.quantity) : undefined,
+      lastSavedAt: row.saved_at || row.scanned_at,
+      lastComment: row.comment || '',
+    };
+  } catch {
+    return null;
+  }
+};
+
+/**
  * ค้นหาข้อมูลยาจาก Supabase ด้วย Barcode หรือ Item Code แบบ Real-time
+ * พร้อมค้นหาประวัติการสแกนล่าสุด (จำนวนล่าสุด, วันที่ล่าสุด)
  */
 export const queryBarcodeFromSupabase = async (code: string): Promise<MasterItem | null> => {
   if (!isSupabaseConfigured) return null;
@@ -76,6 +111,10 @@ export const queryBarcodeFromSupabase = async (code: string): Promise<MasterItem
   }
 
   const row = data[0];
+
+  // ค้นหาจำนวนล่าสุดที่เคยบันทึกไว้ใน scan_audit_logs
+  const lastScan = await fetchLastScanHistory(row.barcode || row.item_code || clean);
+
   return {
     id: String(row.id),
     medicineType: row.medicine_type || '',
@@ -87,6 +126,9 @@ export const queryBarcodeFromSupabase = async (code: string): Promise<MasterItem
     department: row.department || '',
     status: row.status || 'available',
     importedAt: row.created_at || '',
+    lastScannedQty: lastScan?.lastQty,
+    lastScannedAt: lastScan?.lastSavedAt,
+    lastComment: lastScan?.lastComment,
     rawExtra: row,
   };
 };
@@ -155,15 +197,12 @@ export const bulkUploadToSupabase = async (
     throw new Error('กรุณาระบุ URL และ Anon Key ในไฟล์ .env ก่อนทำการ Upload ขึ้น Supabase');
   }
 
-  // 1. กรองตัดแถวที่บาร์โค้ดว่าง และ Deduplicate บาร์โค้ดที่ซ้ำกันภายในไฟล์ Excel เอง
-  // ใช้ Map โดยยึดตัวล่าสุด (หรือตัวแรก) เพื่อไม่ให้เกิด ON CONFLICT DO UPDATE ซ้ำสองรอบใน Batch เดียว
   const uniqueBarcodeMap = new Map<string, any>();
 
   for (const item of items) {
     const rawBarcode = String(item.barcode || '').trim();
-    if (!rawBarcode) continue; // ข้ามแถวที่ไม่มีบาร์โค้ด
+    if (!rawBarcode) continue;
 
-    // บันทึก/ทับค่าด้วยแถวล่าสุดของบาร์โค้ดนั้น
     uniqueBarcodeMap.set(rawBarcode, {
       barcode: rawBarcode,
       item_code: String(item.itemCode || rawBarcode).trim(),
@@ -181,14 +220,13 @@ export const bulkUploadToSupabase = async (
     throw new Error('ไม่พบบาร์โค้ดที่ถูกต้องในไฟล์ Excel (บาร์โค้ดว่างทั้งหมด)');
   }
 
-  const BATCH_SIZE = 100; // ปรับเป็น Batch ละ 100 เพื่อความเสถียรสูงสุด
+  const BATCH_SIZE = 100;
   let successCount = 0;
   const errors: string[] = [];
 
   for (let i = 0; i < uniqueRecords.length; i += BATCH_SIZE) {
     const chunk = uniqueRecords.slice(i, i + BATCH_SIZE);
 
-    // Upsert ลงตาราง medicine_master โดยใช้ barcode เป็น Unique conflict
     const { error } = await supabase
       .from(TABLE_NAME)
       .upsert(chunk, { onConflict: 'barcode' });
@@ -209,27 +247,45 @@ export const bulkUploadToSupabase = async (
 };
 
 /**
- * บันทึกประวัติการสแกนขึ้น Supabase (Audit Logs)
+ * บันทึกประวัติการสแกนขึ้น Supabase (Audit Logs) พร้อมจำนวน คอมเมนต์ และ Timestamp ตอนบันทึก
  */
 export const saveScanLogToSupabase = async (
   scannedCode: string,
   matchedItem?: MasterItem,
+  quantity: number = 1,
+  comment: string = '',
   verifiedBy: string = 'iPad Station'
-) => {
-  if (!isSupabaseConfigured) return;
+): Promise<{ success: boolean; savedAt: string; error?: string }> => {
+  const currentIso = new Date().toISOString();
+
+  if (!isSupabaseConfigured) {
+    return { success: true, savedAt: currentIso };
+  }
 
   try {
-    await supabase.from('scan_audit_logs').insert([
+    const { error } = await supabase.from('scan_audit_logs').insert([
       {
         scanned_code: scannedCode,
         is_matched: Boolean(matchedItem),
         item_code: matchedItem?.itemCode || null,
         item_name: matchedItem?.itemName || null,
         medicine_type: matchedItem?.medicineType || null,
+        quantity: Number(quantity) || 1,
+        comment: comment ? comment.trim() : null,
         verified_by: verifiedBy,
+        saved_at: currentIso,
       },
     ]);
-  } catch (err) {
+
+    if (error) {
+      console.error('Failed to log scan to Supabase:', error);
+      return { success: false, savedAt: currentIso, error: error.message };
+    }
+
+    return { success: true, savedAt: currentIso };
+  } catch (err: unknown) {
+    const msg = err instanceof Error ? err.message : String(err);
     console.error('Failed to log scan to Supabase:', err);
+    return { success: false, savedAt: currentIso, error: msg };
   }
 };

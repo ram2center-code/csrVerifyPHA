@@ -38,6 +38,7 @@ import StorageRoundedIcon from '@mui/icons-material/StorageRounded';
 import TabletMacRoundedIcon from '@mui/icons-material/TabletMacRounded';
 import ArrowForwardRoundedIcon from '@mui/icons-material/ArrowForwardRounded';
 import MedicationRoundedIcon from '@mui/icons-material/MedicationRounded';
+import FileDownloadRoundedIcon from '@mui/icons-material/FileDownloadRounded';
 
 import { theme } from './theme';
 import type { MasterItem, ScanVerificationResult } from './types';
@@ -45,6 +46,7 @@ import { IPadScanner } from './components/IPadScanner';
 import { MasterDataView } from './components/MasterDataView';
 import { fetchMasterItemsFromSupabase } from './lib/supabaseService';
 import { isSupabaseConfigured } from './lib/supabaseClient';
+import { exportScanHistoryToExcel } from './utils/excelParser';
 
 const drawerWidth = 260;
 
@@ -52,7 +54,7 @@ type MenuTab = 'scan' | 'master' | 'history';
 
 export default function App() {
   const [mobileOpen, setMobileOpen] = useState(false);
-  const [desktopOpen, setDesktopOpen] = useState(true);
+  const [desktopOpen, setDesktopOpen] = useState(false); // ค่าเริ่มต้นปิดไว้ เพื่อให้ iPad มีพื้นที่เต็มจอ ไม่บีบ UI
   const [currentTab, setCurrentTab] = useState<MenuTab>('scan');
 
   // Master Data ดึงจาก Supabase เป็นหลัก (ไม่บันทึกลง LocalStorage อีกต่อไป)
@@ -87,8 +89,13 @@ export default function App() {
   }, [loadDataFromSupabase]);
 
   const handleDrawerToggle = () => {
-    setMobileOpen((prev) => !prev);
-    setDesktopOpen((prev) => !prev);
+    // บน iPad / Tablet / Mobile (ต่ำกว่า md) ให้สลับ mobileOpen
+    // บน Desktop จอใหญ่ (md ขึ้นไป) ให้สลับ desktopOpen
+    if (window.innerWidth < 900) {
+      setMobileOpen((prev) => !prev);
+    } else {
+      setDesktopOpen((prev) => !prev);
+    }
   };
 
   const handleSelectTab = (tab: MenuTab) => {
@@ -250,14 +257,14 @@ export default function App() {
             color: '#0f172a',
           }}
         >
-          <Toolbar sx={{ px: { xs: 2, sm: 3 } }}>
-            <Tooltip title={desktopOpen ? 'ยุบเมนู Side Bar' : 'ขยายเมนู Side Bar'}>
+          <Toolbar sx={{ px: { xs: 1.5, sm: 2.5 } }}>
+            <Tooltip title="เปิด/ปิด เมนูนำทาง">
               <IconButton
                 color="inherit"
                 edge="start"
                 onClick={handleDrawerToggle}
                 sx={{
-                  mr: 2,
+                  mr: { xs: 1, sm: 2 },
                   borderRadius: 2.5,
                   bgcolor: alpha('#0284c7', 0.08),
                   color: 'primary.main',
@@ -271,23 +278,40 @@ export default function App() {
               </IconButton>
             </Tooltip>
 
-            <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, flexGrow: 1 }}>
-              <MedicationRoundedIcon sx={{ color: 'primary.main', fontSize: 26 }} />
-              <Typography variant="h6" sx={{ fontWeight: 800, letterSpacing: '-0.02em', display: { xs: 'none', md: 'block' } }}>
-                Medicine Barcode Verification (Direct Supabase)
+            <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, flexGrow: 1, minWidth: 0 }}>
+              <MedicationRoundedIcon sx={{ color: 'primary.main', fontSize: { xs: 22, sm: 26 }, flexShrink: 0 }} />
+              <Typography
+                variant="h6"
+                noWrap
+                sx={{
+                  fontWeight: 800,
+                  letterSpacing: '-0.02em',
+                  display: { xs: 'none', sm: 'block' },
+                  fontSize: { sm: '1rem', md: '1.2rem' }
+                }}
+              >
+                Medicine Barcode Verification
               </Typography>
-              <Typography variant="subtitle1" sx={{ fontWeight: 800, display: { xs: 'block', md: 'none' } }}>
+              <Typography
+                variant="subtitle2"
+                noWrap
+                sx={{
+                  fontWeight: 800,
+                  display: { xs: 'block', sm: 'none' },
+                  fontSize: '0.95rem'
+                }}
+              >
                 Medicine Verify
               </Typography>
             </Box>
 
-            <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.5 }}>
+            <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, flexShrink: 0 }}>
               <Tooltip title="จำนวน Master Data บน Supabase Cloud">
                 <Chip
-                  label={`Supabase DB: ${masterItems.length}`}
+                  label={`DB: ${masterItems.length}`}
                   color="primary"
                   size="small"
-                  sx={{ fontWeight: 700 }}
+                  sx={{ fontWeight: 700, fontSize: { xs: '0.72rem', sm: '0.8rem' } }}
                 />
               </Tooltip>
               <Chip
@@ -295,7 +319,7 @@ export default function App() {
                 color="success"
                 size="small"
                 variant="outlined"
-                sx={{ fontWeight: 700 }}
+                sx={{ fontWeight: 700, display: { xs: 'none', sm: 'inline-flex' } }}
               />
             </Box>
           </Toolbar>
@@ -305,19 +329,19 @@ export default function App() {
         <Box
           component="nav"
           sx={{
-            width: { sm: desktopOpen ? drawerWidth : 0 },
-            flexShrink: { sm: 0 },
+            width: { md: desktopOpen ? drawerWidth : 0 },
+            flexShrink: { md: 0 },
             transition: 'width 0.25s cubic-bezier(0.4, 0, 0.2, 1)',
           }}
         >
-          {/* Mobile Drawer */}
+          {/* Mobile & iPad Drawer (Drawer แบบเลื่อนทับ ไม่กินพื้นที่หน้าจอถาวร) */}
           <Drawer
             variant="temporary"
             open={mobileOpen}
             onClose={() => setMobileOpen(false)}
             ModalProps={{ keepMounted: true }}
             sx={{
-              display: { xs: 'block', sm: 'none' },
+              display: { xs: 'block', md: 'none' },
               '& .MuiDrawer-paper': {
                 boxSizing: 'border-box',
                 width: drawerWidth,
@@ -329,16 +353,16 @@ export default function App() {
             {drawerContent}
           </Drawer>
 
-          {/* Desktop Collapsible Drawer */}
+          {/* Desktop Collapsible Drawer (สำหรับจอคอมพิวเตอร์กว้าง 900px ขึ้นไป) */}
           <Drawer
             variant="persistent"
             open={desktopOpen}
             sx={{
-              display: { xs: 'none', sm: 'block' },
+              display: { xs: 'none', md: 'block' },
               '& .MuiDrawer-paper': {
                 boxSizing: 'border-box',
                 width: drawerWidth,
-                bgcolor: 'rgba(255, 255, 255, 0.92)',
+                bgcolor: 'rgba(255, 255, 255, 0.95)',
                 backdropFilter: 'blur(12px)',
                 borderRight: '1px solid rgba(226, 232, 240, 0.8)',
                 transition: 'transform 0.25s cubic-bezier(0.4, 0, 0.2, 1)',
@@ -355,10 +379,11 @@ export default function App() {
           component="main"
           sx={{
             flexGrow: 1,
-            p: { xs: 2, sm: 3, md: 4 },
-            width: { sm: desktopOpen ? `calc(100% - ${drawerWidth}px)` : '100%' },
+            p: { xs: 1.5, sm: 2.5, md: 3.5 },
+            width: { md: desktopOpen ? `calc(100% - ${drawerWidth}px)` : '100%' },
             transition: 'width 0.25s cubic-bezier(0.4, 0, 0.2, 1), margin 0.25s cubic-bezier(0.4, 0, 0.2, 1)',
-            mt: 8,
+            mt: { xs: 7, sm: 8 },
+            minWidth: 0,
           }}
         >
           <Container maxWidth="xl" disableGutters>
@@ -382,7 +407,7 @@ export default function App() {
                     >
                       <Box>
                         <Typography variant="caption" sx={{ fontWeight: 700, color: '#059669' }}>
-                          MATCHED / พบใน Supabase
+                          MATCHED / บันทึกข้อมูลสำเร็จ
                         </Typography>
                         <Typography variant="h4" sx={{ fontWeight: 800, color: '#065f46', mt: 0.5 }}>
                           {totalFound}
@@ -441,37 +466,51 @@ export default function App() {
                       bgcolor: '#ffffff',
                     }}
                   >
-                    <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', mb: 2 }}>
+                    <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', mb: 2, flexWrap: 'wrap', gap: 1 }}>
                       <Typography variant="h6" sx={{ fontWeight: 800 }}>
-                        รายการที่เพิ่งสแกนตรวจสอบล่าสุด
+                        รายการที่เพิ่งบันทึกตรวจสอบล่าสุด
                       </Typography>
-                      <Button
-                        size="small"
-                        onClick={() => setCurrentTab('history')}
-                        endIcon={<ArrowForwardRoundedIcon />}
-                      >
-                        ดูประวัติทั้งหมด
-                      </Button>
+                      <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
+                        <Button
+                          size="small"
+                          variant="outlined"
+                          color="success"
+                          startIcon={<FileDownloadRoundedIcon />}
+                          onClick={() => exportScanHistoryToExcel(scanHistory)}
+                          sx={{ borderRadius: 2, fontWeight: 700 }}
+                        >
+                          Export Excel
+                        </Button>
+                        <Button
+                          size="small"
+                          onClick={() => setCurrentTab('history')}
+                          endIcon={<ArrowForwardRoundedIcon />}
+                        >
+                          ดูทั้งหมด
+                        </Button>
+                      </Box>
                     </Box>
 
                     <TableContainer>
                       <Table size="small">
                         <TableHead sx={{ bgcolor: '#f8fafc' }}>
                           <TableRow>
-                            <TableCell sx={{ fontWeight: 700 }}>เวลา</TableCell>
-                            <TableCell sx={{ fontWeight: 700 }}>BARCODE ที่สแกน</TableCell>
+                            <TableCell sx={{ fontWeight: 700 }}>Time Stamp (เวลาบันทึก)</TableCell>
+                            <TableCell sx={{ fontWeight: 700 }}>BARCODE</TableCell>
                             <TableCell sx={{ fontWeight: 700 }}>Code (รหัสยา)</TableCell>
                             <TableCell sx={{ fontWeight: 700 }}>Name (ชื่อยา / สินค้า)</TableCell>
-                            <TableCell sx={{ fontWeight: 700 }}>ชนิดยา</TableCell>
-                            <TableCell sx={{ fontWeight: 700 }}>หน่วย</TableCell>
-                            <TableCell align="center" sx={{ fontWeight: 700 }}>ผลการค้นหา</TableCell>
+                            <TableCell align="center" sx={{ fontWeight: 700 }}>จำนวน</TableCell>
+                            <TableCell sx={{ fontWeight: 700 }}>คอมเมนต์ / หมายเหตุ</TableCell>
+                            <TableCell align="center" sx={{ fontWeight: 700 }}>สถานะ</TableCell>
                           </TableRow>
                         </TableHead>
                         <TableBody>
                           {scanHistory.slice(0, 5).map((log, index) => (
                             <TableRow key={index} hover>
-                              <TableCell sx={{ color: '#64748b' }}>{log.scanTimestamp}</TableCell>
-                              <TableCell sx={{ fontWeight: 700, fontFamily: 'monospace', color: 'primary.main' }}>
+                              <TableCell sx={{ color: '#0284c7', fontWeight: 700, whiteSpace: 'nowrap' }}>
+                                {log.savedAt || log.scanTimestamp}
+                              </TableCell>
+                              <TableCell sx={{ fontWeight: 700, fontFamily: 'monospace' }}>
                                 {log.scannedCode}
                               </TableCell>
                               <TableCell sx={{ fontWeight: 700, fontFamily: 'monospace' }}>
@@ -480,8 +519,17 @@ export default function App() {
                               <TableCell sx={{ fontWeight: 600 }}>
                                 {log.item ? log.item.itemName : '(ไม่พบใน Supabase)'}
                               </TableCell>
-                              <TableCell>{log.item?.medicineType || '-'}</TableCell>
-                              <TableCell>{log.item?.unitName || '-'}</TableCell>
+                              <TableCell align="center">
+                                <Chip
+                                  label={`${log.quantity || 1} ${log.item?.unitName || ''}`}
+                                  size="small"
+                                  color="primary"
+                                  sx={{ fontWeight: 700 }}
+                                />
+                              </TableCell>
+                              <TableCell sx={{ color: log.comment ? '#334155' : '#94a3b8' }}>
+                                {log.comment || '-'}
+                              </TableCell>
                               <TableCell align="center">
                                 <Chip
                                   label={log.found ? 'MATCHED' : 'NOT FOUND'}
@@ -541,28 +589,46 @@ export default function App() {
                     </Typography>
                   </Box>
 
-                  {scanHistory.length > 0 && (
-                    <Button
-                      variant="outlined"
-                      color="error"
-                      onClick={handleClearHistory}
-                      sx={{ borderRadius: 2 }}
-                    >
-                      ล้างประวัติการสแกน
-                    </Button>
-                  )}
+                  <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.5, flexWrap: 'wrap' }}>
+                    {scanHistory.length > 0 && (
+                      <Button
+                        variant="contained"
+                        color="success"
+                        startIcon={<FileDownloadRoundedIcon />}
+                        onClick={() => exportScanHistoryToExcel(scanHistory)}
+                        sx={{
+                          borderRadius: 2.5,
+                          fontWeight: 700,
+                          boxShadow: '0 4px 14px rgba(16, 185, 129, 0.25)',
+                        }}
+                      >
+                        Export ประวัติการสแกนเป็น Excel
+                      </Button>
+                    )}
+
+                    {scanHistory.length > 0 && (
+                      <Button
+                        variant="outlined"
+                        color="error"
+                        onClick={handleClearHistory}
+                        sx={{ borderRadius: 2.5 }}
+                      >
+                        ล้างประวัติการสแกน
+                      </Button>
+                    )}
+                  </Box>
                 </Box>
 
                 <TableContainer>
                   <Table>
                     <TableHead sx={{ bgcolor: '#f8fafc' }}>
                       <TableRow>
-                        <TableCell sx={{ fontWeight: 700 }}>Timestamp</TableCell>
+                        <TableCell sx={{ fontWeight: 700 }}>Time Stamp (เวลาบันทึก)</TableCell>
                         <TableCell sx={{ fontWeight: 700 }}>BARCODE ที่สแกน</TableCell>
                         <TableCell sx={{ fontWeight: 700 }}>Code (รหัสยา)</TableCell>
                         <TableCell sx={{ fontWeight: 700 }}>Name (ชื่อยา / สินค้า)</TableCell>
-                        <TableCell sx={{ fontWeight: 700 }}>ชนิดยา (MEDICINE TYPE)</TableCell>
-                        <TableCell sx={{ fontWeight: 700 }}>Unit Name</TableCell>
+                        <TableCell align="center" sx={{ fontWeight: 700 }}>จำนวน</TableCell>
+                        <TableCell sx={{ fontWeight: 700 }}>คอมเมนต์ / หมายเหตุ</TableCell>
                         <TableCell align="center" sx={{ fontWeight: 700 }}>สถานะ</TableCell>
                       </TableRow>
                     </TableHead>
@@ -578,7 +644,9 @@ export default function App() {
                       ) : (
                         scanHistory.map((item, idx) => (
                           <TableRow key={idx} hover>
-                            <TableCell sx={{ color: '#64748b' }}>{item.scanTimestamp}</TableCell>
+                            <TableCell sx={{ color: '#0284c7', fontWeight: 700, whiteSpace: 'nowrap' }}>
+                              {item.savedAt || item.scanTimestamp}
+                            </TableCell>
                             <TableCell sx={{ fontWeight: 800, fontFamily: 'monospace', color: 'primary.main' }}>
                               {item.scannedCode}
                             </TableCell>
@@ -588,8 +656,17 @@ export default function App() {
                             <TableCell sx={{ fontWeight: 600 }}>
                               {item.item ? item.item.itemName : '(ไม่พบข้อมูลใน Supabase)'}
                             </TableCell>
-                            <TableCell>{item.item?.medicineType || '-'}</TableCell>
-                            <TableCell>{item.item?.unitName || '-'}</TableCell>
+                            <TableCell align="center">
+                              <Chip
+                                label={`${item.quantity || 1} ${item.item?.unitName || ''}`}
+                                size="small"
+                                color="primary"
+                                sx={{ fontWeight: 700 }}
+                              />
+                            </TableCell>
+                            <TableCell sx={{ color: item.comment ? '#334155' : '#94a3b8' }}>
+                              {item.comment || '-'}
+                            </TableCell>
                             <TableCell align="center">
                               <Chip
                                 label={item.found ? 'MATCHED' : 'NOT FOUND'}

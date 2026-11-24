@@ -14,6 +14,7 @@ import {
   Divider,
   Chip,
   CircularProgress,
+  IconButton,
 } from '@mui/material';
 import QrCodeScannerIcon from '@mui/icons-material/QrCodeScanner';
 import StopCircleIcon from '@mui/icons-material/StopCircle';
@@ -25,6 +26,12 @@ import FlashOnRoundedIcon from '@mui/icons-material/FlashOnRounded';
 import VolumeUpRoundedIcon from '@mui/icons-material/VolumeUpRounded';
 import MedicationRoundedIcon from '@mui/icons-material/MedicationRounded';
 import CloudDoneRoundedIcon from '@mui/icons-material/CloudDoneRounded';
+import SaveRoundedIcon from '@mui/icons-material/SaveRounded';
+import AddRoundedIcon from '@mui/icons-material/AddRounded';
+import RemoveRoundedIcon from '@mui/icons-material/RemoveRounded';
+import AccessTimeFilledRoundedIcon from '@mui/icons-material/AccessTimeFilledRounded';
+import CommentRoundedIcon from '@mui/icons-material/CommentRounded';
+import NumbersRoundedIcon from '@mui/icons-material/NumbersRounded';
 import { Html5Qrcode, Html5QrcodeSupportedFormats } from 'html5-qrcode';
 
 import type { MasterItem, ScanVerificationResult } from '../types';
@@ -39,10 +46,16 @@ interface IPadScannerProps {
 export const IPadScanner: FC<IPadScannerProps> = ({ masterItems, onScanResult }) => {
   const [scanning, setScanning] = useState(false);
   const [searchingCloud, setSearchingCloud] = useState(false);
+  const [savingRecord, setSavingRecord] = useState(false);
   const [manualCode, setManualCode] = useState('');
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [lastResult, setLastResult] = useState<ScanVerificationResult | null>(null);
   const [soundEnabled, setSoundEnabled] = useState(true);
+
+  // ข้อมูลสำหรับบันทึก (จำนวน + คอมเมนต์)
+  const [quantity, setQuantity] = useState<number>(1);
+  const [comment, setComment] = useState<string>('');
+  const [saveSuccessMsg, setSaveSuccessMsg] = useState<string | null>(null);
 
   const scannerRef = useRef<Html5Qrcode | null>(null);
   const containerId = 'ipad-scanner-viewport';
@@ -87,6 +100,7 @@ export const IPadScanner: FC<IPadScannerProps> = ({ masterItems, onScanResult })
     lastScannedTimeRef.current = now;
 
     setSearchingCloud(true);
+    setSaveSuccessMsg(null);
     let foundItem: MasterItem | null = null;
 
     try {
@@ -125,18 +139,56 @@ export const IPadScanner: FC<IPadScannerProps> = ({ masterItems, onScanResult })
           verificationStatus: 'VALID',
           message: `พบข้อมูล: [${foundItem.itemCode}] ${foundItem.itemName} (${foundItem.medicineType || 'ยา'})`,
         };
-
-        // บันทึก Log การสแกนขึ้น Supabase Background
-        saveScanLogToSupabase(cleanCode, foundItem);
       }
 
+      // ดึงประวัติจำนวนล่าสุดมาแสดง (ถ้ามี) หรือเริ่มต้นที่ 1
+      const initialQty = foundItem?.lastScannedQty !== undefined ? foundItem.lastScannedQty : 1;
+      setQuantity(initialQty);
+      setComment('');
       setLastResult(result);
-      onScanResult(result);
       setManualCode('');
     } catch (err: unknown) {
       console.error(err);
     } finally {
       setSearchingCloud(false);
+    }
+  };
+
+  // ฟังก์ชันกดยืนยันบันทึกข้อมูล (พร้อมจำนวน, คอมเมนต์ และ Time stamp ตอนบันทึก)
+  const handleConfirmSave = async () => {
+    if (!lastResult) return;
+
+    setSavingRecord(true);
+    setSaveSuccessMsg(null);
+
+    const now = new Date();
+    const formattedSavedAt = now.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }) +
+      ' (' + now.toISOString().split('T')[0] + ')';
+
+    try {
+      // 1. บันทึกลง Supabase scan_audit_logs พร้อม Time stamp
+      await saveScanLogToSupabase(
+        lastResult.scannedCode,
+        lastResult.item,
+        quantity,
+        comment,
+        'iPad Station'
+      );
+
+      // 2. อัปเดตข้อมูลให้กับ App ประวัติการสแกน
+      const finalizedResult: ScanVerificationResult = {
+        ...lastResult,
+        quantity: quantity,
+        comment: comment.trim(),
+        savedAt: formattedSavedAt,
+      };
+
+      onScanResult(finalizedResult);
+      setSaveSuccessMsg(`บันทึกเรียบร้อย: ${lastResult.item ? lastResult.item.itemName : lastResult.scannedCode} จำนวน ${quantity} ${lastResult.item?.unitName || 'หน่วย'} (บันทึกเมื่อ: ${formattedSavedAt})`);
+    } catch (err: unknown) {
+      console.error('Error saving record:', err);
+    } finally {
+      setSavingRecord(false);
     }
   };
 
@@ -158,7 +210,13 @@ export const IPadScanner: FC<IPadScannerProps> = ({ masterItems, onScanResult })
           verbose: false,
         });
       }
-      setScanning(true);
+
+      // ตรวจสอบว่ากล้องกำลังรันอยู่หรือไม่ก่อน start ซ้ำ
+      if (scannerRef.current.isScanning) {
+        setScanning(true);
+        return;
+      }
+
       await scannerRef.current.start(
         { facingMode: 'environment' },
         {
@@ -178,6 +236,7 @@ export const IPadScanner: FC<IPadScannerProps> = ({ masterItems, onScanResult })
           // Tracking frame
         }
       );
+      setScanning(true);
     } catch (err: unknown) {
       setScanning(false);
       const message = err instanceof Error ? err.message : String(err);
@@ -186,25 +245,28 @@ export const IPadScanner: FC<IPadScannerProps> = ({ masterItems, onScanResult })
   };
 
   const stopScanner = async () => {
-    if (scannerRef.current && scanning) {
+    if (scannerRef.current) {
       try {
-        await scannerRef.current.stop();
-        scannerRef.current.clear();
+        if (scannerRef.current.isScanning) {
+          await scannerRef.current.stop();
+        }
       } catch (err) {
-        console.error('Error stopping scanner:', err);
+        console.warn('Error stopping scanner:', err);
       } finally {
         setScanning(false);
       }
+    } else {
+      setScanning(false);
     }
   };
 
   useEffect(() => {
     return () => {
-      if (scannerRef.current && scanning) {
-        scannerRef.current.stop().catch(console.error);
+      if (scannerRef.current && scannerRef.current.isScanning) {
+        scannerRef.current.stop().catch(() => {});
       }
     };
-  }, [scanning]);
+  }, []);
 
   return (
     <Box>
@@ -243,33 +305,40 @@ export const IPadScanner: FC<IPadScannerProps> = ({ masterItems, onScanResult })
               >
                 <CenterFocusStrongIcon sx={{ fontSize: 28 }} />
               </Box>
-              <Box>
+              <Box
+                sx={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: 1.5,
+                  flexWrap: 'wrap',
+                }}
+              >
                 <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
-                  <Typography variant="h5" sx={{ fontWeight: 800 }}>
-                    iPad Barcode Scanner (Direct Supabase)
+                  <Typography variant="h5" sx={{ fontWeight: 800, fontSize: { xs: '1.2rem', sm: '1.4rem' } }}>
+                    iPad Barcode Scanner
                   </Typography>
                   <Chip
                     icon={<CloudDoneRoundedIcon />}
-                    label="Supabase Query"
+                    label="Supabase Cloud"
                     size="small"
                     color="primary"
                     sx={{ fontWeight: 700 }}
                   />
                 </Box>
-                <Typography variant="body2" color="text.secondary">
-                  ยิงสแกน Barcode ➔ วิ่งไปค้นหาข้อมูลยาในฐานข้อมูล Supabase Cloud โดยตรง
+                <Typography variant="body2" color="text.secondary" sx={{ width: '100%' }}>
+                  ยิงสแกน Barcode ➔ แสดงข้อมูลยา ➔ บันทึกจำนวน + คอมเมนต์ พร้อมประทับ Time stamp
                 </Typography>
               </Box>
             </Box>
 
             {/* Action buttons */}
-            <Stack sx={{ flexDirection: 'row', gap: 1.5 }}>
+            <Stack sx={{ flexDirection: 'row', gap: 1.5, flexWrap: 'wrap', width: { xs: '100%', sm: 'auto' } }}>
               <Button
                 variant={soundEnabled ? 'outlined' : 'text'}
-                size="small"
+                size="medium"
                 startIcon={<VolumeUpRoundedIcon />}
                 onClick={() => setSoundEnabled(!soundEnabled)}
-                sx={{ borderRadius: 2 }}
+                sx={{ borderRadius: 2.5, minHeight: 44 }}
               >
                 {soundEnabled ? 'เสียงเปิด' : 'เสียงปิด'}
               </Button>
@@ -280,13 +349,15 @@ export const IPadScanner: FC<IPadScannerProps> = ({ masterItems, onScanResult })
                   startIcon={<CameraAltRoundedIcon />}
                   onClick={startScanner}
                   sx={{
-                    px: 3,
-                    py: 1,
+                    px: { xs: 2.5, sm: 3 },
+                    py: 1.2,
                     borderRadius: 2.5,
                     fontSize: '0.95rem',
+                    minHeight: 44,
+                    flexGrow: { xs: 1, sm: 0 },
                   }}
                 >
-                  เปิดกล้อง iPad สแกน
+                  สแกน
                 </Button>
               ) : (
                 <Button
@@ -295,14 +366,16 @@ export const IPadScanner: FC<IPadScannerProps> = ({ masterItems, onScanResult })
                   onClick={stopScanner}
                   color="error"
                   sx={{
-                    px: 3,
-                    py: 1,
+                    px: { xs: 2.5, sm: 3 },
+                    py: 1.2,
                     borderRadius: 2.5,
                     borderWidth: 2,
                     fontWeight: 700,
+                    minHeight: 44,
+                    flexGrow: { xs: 1, sm: 0 },
                   }}
                 >
-                  ปิดกล้อง
+                  หยุดสแกน
                 </Button>
               )}
             </Stack>
@@ -410,7 +483,18 @@ export const IPadScanner: FC<IPadScannerProps> = ({ masterItems, onScanResult })
             </Box>
           </Paper>
 
-          {/* Real-time Large Inspection Display for iPad */}
+          {/* Alert Success Feedback when Record is Saved */}
+          {saveSuccessMsg && (
+            <Alert
+              icon={<CheckCircleRoundedIcon />}
+              severity="success"
+              sx={{ mb: 3, borderRadius: 3, fontWeight: 600 }}
+            >
+              {saveSuccessMsg}
+            </Alert>
+          )}
+
+          {/* Real-time Large Inspection & Logging Form for iPad */}
           {lastResult && (
             <Paper
               elevation={0}
@@ -448,10 +532,10 @@ export const IPadScanner: FC<IPadScannerProps> = ({ masterItems, onScanResult })
                         color: lastResult.found ? '#065f46' : '#334155',
                       }}
                     >
-                      {lastResult.found ? 'MATCHED — พบข้อมูลในฐานข้อมูล Supabase' : 'NOT FOUND — ไม่พบข้อมูลสินค้านี้ใน Supabase'}
+                      {lastResult.found ? 'MATCHED — พบข้อมูลยาในระบบ' : 'NOT FOUND — ไม่พบข้อมูลสินค้านี้ใน Supabase'}
                     </Typography>
                     <Typography variant="body2" sx={{ color: '#475569', fontWeight: 600 }}>
-                      รหัสที่สแกน: <span style={{ fontFamily: 'monospace', fontWeight: 800 }}>{lastResult.scannedCode}</span> | เวลา: {lastResult.scanTimestamp}
+                      รหัสที่สแกน: <span style={{ fontFamily: 'monospace', fontWeight: 800 }}>{lastResult.scannedCode}</span> | เวลาสแกน: {lastResult.scanTimestamp}
                     </Typography>
                   </Box>
                 </Box>
@@ -476,40 +560,41 @@ export const IPadScanner: FC<IPadScannerProps> = ({ masterItems, onScanResult })
                     gridTemplateColumns: {
                       xs: '1fr',
                       sm: 'repeat(2, 1fr)',
-                      md: '2fr 1fr 1fr 1fr',
+                      md: '1.6fr 1fr 1.2fr 0.8fr',
                     },
                     gap: 1.5,
                     mt: 2,
+                    mb: 3,
                   }}
                 >
-                  <Paper sx={{ p: 2, borderRadius: 2.5, bgcolor: '#ffffff', border: '1px solid #e2e8f0' }}>
+                  <Paper sx={{ p: 2, borderRadius: 2.5, bgcolor: '#ffffff', border: '1px solid #e2e8f0', minWidth: 0 }}>
                     <Typography variant="caption" color="text.secondary">
                       Name (ชื่อยา / สินค้า)
                     </Typography>
-                    <Typography variant="subtitle1" sx={{ fontWeight: 800, color: '#0f172a' }}>
+                    <Typography variant="subtitle1" sx={{ fontWeight: 800, color: '#0f172a', wordBreak: 'break-word' }}>
                       {lastResult.item.itemName}
                     </Typography>
                   </Paper>
 
-                  <Paper sx={{ p: 2, borderRadius: 2.5, bgcolor: '#ffffff', border: '1px solid #e2e8f0' }}>
+                  <Paper sx={{ p: 2, borderRadius: 2.5, bgcolor: '#ffffff', border: '1px solid #e2e8f0', minWidth: 0 }}>
                     <Typography variant="caption" color="text.secondary">
                       Code (รหัสยา)
                     </Typography>
-                    <Typography variant="subtitle1" sx={{ fontWeight: 800, color: 'primary.main', fontFamily: 'monospace' }}>
+                    <Typography variant="subtitle1" sx={{ fontWeight: 800, color: 'primary.main', fontFamily: 'monospace', wordBreak: 'break-all' }}>
                       {lastResult.item.itemCode}
                     </Typography>
                   </Paper>
 
-                  <Paper sx={{ p: 2, borderRadius: 2.5, bgcolor: '#ffffff', border: '1px solid #e2e8f0' }}>
+                  <Paper sx={{ p: 2, borderRadius: 2.5, bgcolor: '#ffffff', border: '1px solid #e2e8f0', minWidth: 0 }}>
                     <Typography variant="caption" color="text.secondary">
                       BARCODE (บาร์โค้ดสินค้า)
                     </Typography>
-                    <Typography variant="subtitle1" sx={{ fontWeight: 800, fontFamily: 'monospace' }}>
+                    <Typography variant="subtitle1" sx={{ fontWeight: 800, fontFamily: 'monospace', wordBreak: 'break-all' }}>
                       {lastResult.item.barcode}
                     </Typography>
                   </Paper>
 
-                  <Paper sx={{ p: 2, borderRadius: 2.5, bgcolor: '#ffffff', border: '1px solid #e2e8f0' }}>
+                  <Paper sx={{ p: 2, borderRadius: 2.5, bgcolor: '#ffffff', border: '1px solid #e2e8f0', minWidth: 0 }}>
                     <Typography variant="caption" color="text.secondary">
                       Unit Name (หน่วยนับ)
                     </Typography>
@@ -519,10 +604,209 @@ export const IPadScanner: FC<IPadScannerProps> = ({ masterItems, onScanResult })
                   </Paper>
                 </Box>
               ) : (
-                <Typography variant="body1" color="text.secondary">
-                  รหัสนี้ยังไม่ได้ถูกบันทึกในตาราง Supabase กรุณา Import ไฟล์ Excel ในแท็บ "Bulk Master Data"
+                <Typography variant="body1" color="text.secondary" sx={{ mb: 2 }}>
+                  รหัสนี้ยังไม่ได้ถูกบันทึกในตาราง Supabase สามารถระบุจำนวนและบันทึกหมายเหตุได้เช่นกัน
                 </Typography>
               )}
+
+              {/* การ์ดแสดงประวัติจำนวนที่เคยสแกนล่าสุด (Last Scanned Record) */}
+              {lastResult.item && lastResult.item.lastScannedQty !== undefined && (
+                <Paper
+                  elevation={0}
+                  sx={{
+                    p: 2,
+                    mb: 2.5,
+                    borderRadius: 2.5,
+                    bgcolor: alpha('#0284c7', 0.06),
+                    border: '1.5px dashed #0284c7',
+                    display: 'flex',
+                    flexDirection: { xs: 'column', sm: 'row' },
+                    justifyContent: 'space-between',
+                    alignItems: { xs: 'flex-start', sm: 'center' },
+                    gap: 1.5,
+                  }}
+                >
+                  <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.5 }}>
+                    <Box
+                      sx={{
+                        width: 38,
+                        height: 38,
+                        borderRadius: 2,
+                        bgcolor: 'primary.main',
+                        color: '#fff',
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                      }}
+                    >
+                      <NumbersRoundedIcon fontSize="small" />
+                    </Box>
+                    <Box>
+                      <Typography variant="caption" sx={{ color: 'primary.dark', fontWeight: 700 }}>
+                        ประวัติจำนวนล่าสุดที่สแกนบันทึกไว้
+                      </Typography>
+                      <Typography variant="body1" sx={{ fontWeight: 800, color: '#0f172a' }}>
+                        จำนวนล่าสุด: <span style={{ color: '#0284c7', fontSize: '1.15rem' }}>{lastResult.item.lastScannedQty}</span> {lastResult.item.unitName || 'หน่วย'}
+                        {lastResult.item.lastComment && (
+                          <span style={{ fontWeight: 500, color: '#64748b', fontSize: '0.85rem', marginLeft: 8 }}>
+                            (หมายเหตุ: {lastResult.item.lastComment})
+                          </span>
+                        )}
+                      </Typography>
+                    </Box>
+                  </Box>
+
+                  {lastResult.item.lastScannedAt && (
+                    <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.8, color: '#64748b' }}>
+                      <AccessTimeFilledRoundedIcon sx={{ fontSize: 16 }} />
+                      <Typography variant="caption" sx={{ fontWeight: 600 }}>
+                        บันทึกล่าสุดเมื่อ: {new Date(lastResult.item.lastScannedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })} ({new Date(lastResult.item.lastScannedAt).toISOString().split('T')[0]})
+                      </Typography>
+                    </Box>
+                  )}
+                </Paper>
+              )}
+
+              {/* Form Input: จำนวน (Quantity) + ช่องคอมเมนต์ (Comment) + ปุ่มบันทึก */}
+              <Paper
+                elevation={0}
+                sx={{
+                  p: { xs: 2, sm: 2.5 },
+                  borderRadius: 3,
+                  bgcolor: '#ffffff',
+                  border: '1.5px solid #cbd5e1',
+                }}
+              >
+                <Typography variant="subtitle2" sx={{ fontWeight: 800, color: '#1e293b', mb: 2 }}>
+                  📝 ระบุจำนวนและบันทึกข้อมูลการตรวจสอบ
+                </Typography>
+
+                <Stack spacing={2}>
+                  <Stack
+                    sx={{
+                      flexDirection: { xs: 'column', md: 'row' },
+                      alignItems: { xs: 'stretch', md: 'center' },
+                      gap: 2,
+                    }}
+                  >
+                    {/* Stepper ปรับจำนวน Quantity พร้อม Touch Targets สำหรับ iPad */}
+                    <Box
+                      sx={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        gap: 1.5,
+                        p: 0.5,
+                        bgcolor: '#f8fafc',
+                        borderRadius: 2.5,
+                        border: '1px solid #e2e8f0',
+                        width: 'fit-content',
+                      }}
+                    >
+                      <Typography variant="body2" sx={{ fontWeight: 700, px: 1, color: '#475569' }}>
+                        จำนวน:
+                      </Typography>
+                      <IconButton
+                        size="medium"
+                        onClick={() => setQuantity((q) => Math.max(1, q - 1))}
+                        sx={{
+                          bgcolor: '#ffffff',
+                          border: '1px solid #cbd5e1',
+                          borderRadius: 2,
+                          width: 42,
+                          height: 42,
+                          '&:active': { transform: 'scale(0.95)' },
+                        }}
+                      >
+                        <RemoveRoundedIcon />
+                      </IconButton>
+                      <TextField
+                        size="small"
+                        type="number"
+                        value={quantity}
+                        onChange={(e) => setQuantity(Math.max(1, parseInt(e.target.value) || 1))}
+                        sx={{
+                          width: 80,
+                          '& input': { textAlign: 'center', fontWeight: 800, fontSize: '1.2rem', py: 0.8 },
+                        }}
+                      />
+                      <IconButton
+                        size="medium"
+                        onClick={() => setQuantity((q) => q + 1)}
+                        sx={{
+                          bgcolor: '#ffffff',
+                          border: '1px solid #cbd5e1',
+                          borderRadius: 2,
+                          width: 42,
+                          height: 42,
+                          '&:active': { transform: 'scale(0.95)' },
+                        }}
+                      >
+                        <AddRoundedIcon />
+                      </IconButton>
+                      <Typography variant="body2" sx={{ fontWeight: 700, color: '#059669', pr: 1.5 }}>
+                        {lastResult.item?.unitName || 'หน่วย'}
+                      </Typography>
+                    </Box>
+
+                    {/* ช่อง Comment */}
+                    <TextField
+                      fullWidth
+                      size="small"
+                      placeholder="ใส่คอมเมนต์ / หมายเหตุเพิ่มเติม (เช่น แตกหัก, เบิกด่วน, เช็คสต็อกรอบเช้า)"
+                      value={comment}
+                      onChange={(e) => setComment(e.target.value)}
+                      slotProps={{
+                        input: {
+                          startAdornment: (
+                            <InputAdornment position="start">
+                              <CommentRoundedIcon sx={{ fontSize: 18, color: 'text.secondary' }} />
+                            </InputAdornment>
+                          ),
+                          sx: { borderRadius: 2.5, minHeight: 44 },
+                        },
+                      }}
+                    />
+                  </Stack>
+
+                  {/* Actions Bar: Timestamp + Confirm Button */}
+                  <Stack
+                    sx={{
+                      flexDirection: { xs: 'column', sm: 'row' },
+                      justifyContent: 'space-between',
+                      alignItems: { xs: 'stretch', sm: 'center' },
+                      pt: 1.5,
+                      borderTop: '1px dashed #e2e8f0',
+                      gap: 2,
+                    }}
+                  >
+                    <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.8, color: '#64748b' }}>
+                      <AccessTimeFilledRoundedIcon sx={{ fontSize: 18, color: 'primary.main', flexShrink: 0 }} />
+                      <Typography variant="caption" sx={{ fontWeight: 600 }}>
+                        ระบบจะประทับ Time stamp (วัน-เวลาจริง) อัตโนมัติเมื่อกดบันทึก
+                      </Typography>
+                    </Box>
+
+                    <Button
+                      variant="contained"
+                      color="success"
+                      startIcon={savingRecord ? <CircularProgress size={18} color="inherit" /> : <SaveRoundedIcon />}
+                      onClick={handleConfirmSave}
+                      disabled={savingRecord}
+                      sx={{
+                        px: 3.5,
+                        py: 1.2,
+                        borderRadius: 2.5,
+                        fontWeight: 700,
+                        fontSize: '1rem',
+                        minHeight: 48,
+                        boxShadow: '0 4px 14px rgba(16, 185, 129, 0.3)',
+                      }}
+                    >
+                      {savingRecord ? 'กำลังบันทึก...' : 'บันทึกข้อมูล (Save & Time Stamp)'}
+                    </Button>
+                  </Stack>
+                </Stack>
+              </Paper>
             </Paper>
           )}
         </CardContent>

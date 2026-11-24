@@ -30,7 +30,7 @@ import RefreshRoundedIcon from '@mui/icons-material/RefreshRounded';
 import NetworkCheckRoundedIcon from '@mui/icons-material/NetworkCheckRounded';
 
 import type { MasterItem } from '../types';
-import { parseExcelFile, exportTemplateExcel } from '../utils/excelParser';
+import { parseExcelFile, exportTemplateExcel, exportMasterDataToExcel } from '../utils/excelParser';
 import { isSupabaseConfigured } from '../lib/supabaseClient';
 import {
   bulkUploadToSupabase,
@@ -257,6 +257,18 @@ export const MasterDataView: React.FC<MasterDataViewProps> = ({
                 sx={{ borderRadius: 2.5 }}
               >
                 โหลด Template
+              </Button>
+
+              {/* ปุ่ม Export Master Data ปัจจุบันออกเป็น Excel */}
+              <Button
+                variant="outlined"
+                color="success"
+                startIcon={<DownloadRoundedIcon />}
+                onClick={() => exportMasterDataToExcel(masterItems)}
+                disabled={masterItems.length === 0}
+                sx={{ borderRadius: 2.5, fontWeight: 700 }}
+              >
+                Export Master Data เป็น Excel
               </Button>
 
               {/* Import Excel ตรงเข้า Supabase ทันที */}

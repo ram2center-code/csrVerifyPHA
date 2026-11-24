@@ -230,3 +230,63 @@ export const exportTemplateExcel = () => {
   XLSX.utils.book_append_sheet(wb, ws, 'MedicineMaster');
   XLSX.writeFile(wb, 'Medicine_MasterData_Template.xlsx');
 };
+
+/**
+ * 1. Export Master Data ปัจจุบันบน Supabase Cloud ออกเป็นไฟล์ Excel
+ */
+export const exportMasterDataToExcel = (items: MasterItem[]) => {
+  if (!items || items.length === 0) {
+    alert('ไม่มีข้อมูล Master Data สำหรับส่งออก');
+    return;
+  }
+
+  const exportRows = items.map((item) => ({
+    'MEDICINE TYPE': item.medicineType || '',
+    'รูปภาพ': item.imageUrl || '',
+    'BARCODE สินค้าผู้ต้องฯ': item.barcode || '',
+    'Code': item.itemCode || '',
+    'Name': item.itemName || '',
+    'Unit Name': item.unitName || '',
+    'จำนวนล่าสุด': item.lastScannedQty !== undefined ? item.lastScannedQty : '',
+    'หมายเหตุล่าสุด': item.lastComment || '',
+    'สแกนล่าสุดเมื่อ': item.lastScannedAt ? new Date(item.lastScannedAt).toLocaleString('th-TH') : '',
+  }));
+
+  const ws = XLSX.utils.json_to_sheet(exportRows);
+  const wb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb, ws, 'MasterData');
+
+  const now = new Date();
+  const dateStr = now.toISOString().split('T')[0];
+  XLSX.writeFile(wb, `MasterData_Export_${dateStr}.xlsx`);
+};
+
+/**
+ * 2. Export ประวัติการสแกนตรวจสอบ (Scan History Logs) ออกเป็นไฟล์ Excel
+ */
+export const exportScanHistoryToExcel = (logs: any[]) => {
+  if (!logs || logs.length === 0) {
+    alert('ไม่มีประวัติการสแกนสำหรับส่งออก');
+    return;
+  }
+
+  const exportRows = logs.map((log) => ({
+    'Time Stamp (เวลาบันทึก)': log.savedAt || log.scanTimestamp || '',
+    'BARCODE': log.scannedCode || '',
+    'Code (รหัสยา)': log.item?.itemCode || '',
+    'Name (ชื่อยา / สินค้า)': log.item?.itemName || (log.found ? '' : 'ไม่พบใน Supabase'),
+    'ชนิดยา (Medicine Type)': log.item?.medicineType || '',
+    'จำนวน': log.quantity !== undefined ? log.quantity : 1,
+    'หน่วยนับ (Unit)': log.item?.unitName || '',
+    'คอมเมนต์ / หมายเหตุ': log.comment || '',
+    'สถานะการตรวจ': log.found ? 'MATCHED' : 'NOT FOUND',
+  }));
+
+  const ws = XLSX.utils.json_to_sheet(exportRows);
+  const wb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb, ws, 'ScanHistory');
+
+  const now = new Date();
+  const dateStr = now.toISOString().split('T')[0];
+  XLSX.writeFile(wb, `Scan_Audit_Logs_${dateStr}.xlsx`);
+};

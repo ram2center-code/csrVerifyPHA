@@ -13,6 +13,9 @@ export interface MasterItem {
   location?: string;         // สถานที่จัดเก็บ / ชั้นวาง
   status?: 'sterile' | 'expired' | 'recalled' | 'available' | 'in_use';
   importedAt?: string;       // เวลาที่ import เข้ามา
+  lastScannedQty?: number;   // จำนวนล่าสุดที่เคยสแกนบันทึกไว้
+  lastScannedAt?: string;    // เวลาที่เคยสแกนบันทึกล่าสุด
+  lastComment?: string;      // คอมเมนต์ล่าสุด
   rawExtra?: Record<string, any>; // ข้อมูลคอลัมน์อื่นๆ ใน Excel ทั้งหมด
 }
 
@@ -21,6 +24,9 @@ export interface ScanVerificationResult {
   scannedCode: string;
   found: boolean;
   item?: MasterItem;
+  quantity?: number;         // จำนวนที่นับ / ตรวจสอบ
+  comment?: string;          // ข้อความคอมเมนต์ / หมายเหตุ
+  savedAt?: string;          // Timestamp เวลาตอนกดยืนยันบันทึก
   verificationStatus: 'VALID' | 'EXPIRED' | 'NOT_FOUND' | 'RECALLED' | 'WARNING';
   message: string;
   verifiedBy?: string;
