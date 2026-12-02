@@ -29,7 +29,7 @@ import CloudUploadRoundedIcon from '@mui/icons-material/CloudUploadRounded';
 import RefreshRoundedIcon from '@mui/icons-material/RefreshRounded';
 import NetworkCheckRoundedIcon from '@mui/icons-material/NetworkCheckRounded';
 
-import type { MasterItem } from '../types';
+import type { MasterItem, EmployeeUser } from '../types';
 import { parseExcelFile, exportTemplateExcel, exportMasterDataToExcel } from '../utils/excelParser';
 import { isSupabaseConfigured } from '../lib/supabaseClient';
 import {
@@ -42,13 +42,16 @@ interface MasterDataViewProps {
   masterItems: MasterItem[];
   onRefreshFromSupabase: () => void;
   isLoading: boolean;
+  currentUser?: EmployeeUser | null;
 }
 
 export const MasterDataView: React.FC<MasterDataViewProps> = ({
   masterItems,
   onRefreshFromSupabase,
   isLoading,
+  currentUser,
 }) => {
+  const isAdmin = currentUser?.role?.toLowerCase() === 'admin';
   const [uploadingToSupabase, setUploadingToSupabase] = useState(false);
   const [testingConn, setTestingConn] = useState(false);
   const [cloudProgress, setCloudProgress] = useState(0);
@@ -226,29 +229,33 @@ export const MasterDataView: React.FC<MasterDataViewProps> = ({
 
             {/* Action Buttons */}
             <Stack sx={{ flexDirection: 'row', gap: 1.5, flexWrap: 'wrap' }}>
-              <input
-                type="file"
-                accept=".xlsx, .xls, .csv"
-                ref={fileInputRef}
-                style={{ display: 'none' }}
-                onChange={handleDirectImportToSupabase}
-              />
+              {isAdmin && (
+                <input
+                  type="file"
+                  accept=".xlsx, .xls, .csv"
+                  ref={fileInputRef}
+                  style={{ display: 'none' }}
+                  onChange={handleDirectImportToSupabase}
+                />
+              )}
 
-              {/* ปุ่มทดสอบการเชื่อมต่อ Database */}
-              <Button
-                variant="outlined"
-                color="info"
-                startIcon={testingConn ? <CircularProgress size={18} color="inherit" /> : <NetworkCheckRoundedIcon />}
-                onClick={handleTestConnection}
-                disabled={testingConn || uploadingToSupabase}
-                sx={{
-                  borderRadius: 2.5,
-                  fontWeight: 700,
-                  bgcolor: alpha('#0284c7', 0.04),
-                }}
-              >
-                {testingConn ? 'กำลังทดสอบ...' : 'ทดสอบต่อ Database'}
-              </Button>
+              {/* ปุ่มทดสอบการเชื่อมต่อ Database (Admin เท่านั้น) */}
+              {isAdmin && (
+                <Button
+                  variant="outlined"
+                  color="info"
+                  startIcon={testingConn ? <CircularProgress size={18} color="inherit" /> : <NetworkCheckRoundedIcon />}
+                  onClick={handleTestConnection}
+                  disabled={testingConn || uploadingToSupabase}
+                  sx={{
+                    borderRadius: 2.5,
+                    fontWeight: 700,
+                    bgcolor: alpha('#0284c7', 0.04),
+                  }}
+                >
+                  {testingConn ? 'กำลังทดสอบ...' : 'ทดสอบต่อ Database'}
+                </Button>
+              )}
 
               <Button
                 variant="outlined"
@@ -271,22 +278,24 @@ export const MasterDataView: React.FC<MasterDataViewProps> = ({
                 Export Master Data เป็น Excel
               </Button>
 
-              {/* Import Excel ตรงเข้า Supabase ทันที */}
-              <Button
-                variant="contained"
-                color="primary"
-                startIcon={uploadingToSupabase ? <CircularProgress size={18} color="inherit" /> : <CloudUploadRoundedIcon />}
-                onClick={() => fileInputRef.current?.click()}
-                disabled={uploadingToSupabase || isLoading}
-                sx={{
-                  borderRadius: 2.5,
-                  px: 2.5,
-                  fontWeight: 700,
-                  background: 'linear-gradient(135deg, #0284c7 0%, #0d9488 100%)',
-                }}
-              >
-                {uploadingToSupabase ? `กำลัง Upload (${cloudProgress}%)` : 'Import Excel เข้า Supabase'}
-              </Button>
+              {/* Import Excel ตรงเข้า Supabase ทันที (Admin เท่านั้น) */}
+              {isAdmin && (
+                <Button
+                  variant="contained"
+                  color="primary"
+                  startIcon={uploadingToSupabase ? <CircularProgress size={18} color="inherit" /> : <CloudUploadRoundedIcon />}
+                  onClick={() => fileInputRef.current?.click()}
+                  disabled={uploadingToSupabase || isLoading}
+                  sx={{
+                    borderRadius: 2.5,
+                    px: 2.5,
+                    fontWeight: 700,
+                    background: 'linear-gradient(135deg, #0284c7 0%, #0d9488 100%)',
+                  }}
+                >
+                  {uploadingToSupabase ? `กำลัง Upload (${cloudProgress}%)` : 'Import Excel เข้า Supabase'}
+                </Button>
+              )}
 
               {/* ปุ่ม Refresh จาก Supabase */}
               <Button
@@ -299,7 +308,7 @@ export const MasterDataView: React.FC<MasterDataViewProps> = ({
                 รีเฟรชข้อมูล
               </Button>
 
-              {masterItems.length > 0 && (
+              {isAdmin && masterItems.length > 0 && (
                 <Button
                   variant="outlined"
                   color="error"
@@ -358,7 +367,7 @@ export const MasterDataView: React.FC<MasterDataViewProps> = ({
       <Card
         elevation={0}
         sx={{
-          borderRadius: 4,
+          borderRadius: 0,
           border: '1px solid rgba(226, 232, 240, 0.8)',
           bgcolor: '#ffffff',
           overflow: 'hidden',
@@ -400,14 +409,14 @@ export const MasterDataView: React.FC<MasterDataViewProps> = ({
                     <SearchRoundedIcon sx={{ color: 'text.secondary' }} />
                   </InputAdornment>
                 ),
-                sx: { borderRadius: 2.5, bgcolor: '#f8fafc' },
+                sx: { borderRadius: 1.5, bgcolor: '#f8fafc' },
               },
             }}
           />
         </Box>
 
         {/* Master Items Table */}
-        <TableContainer sx={{ maxHeight: 520 }}>
+        <TableContainer sx={{ maxHeight: 520, borderRadius: 0 }}>
           <Table stickyHeader>
             <TableHead sx={{ bgcolor: '#f8fafc' }}>
               <TableRow>

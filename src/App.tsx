@@ -39,43 +39,97 @@ import TabletMacRoundedIcon from '@mui/icons-material/TabletMacRounded';
 import ArrowForwardRoundedIcon from '@mui/icons-material/ArrowForwardRounded';
 import MedicationRoundedIcon from '@mui/icons-material/MedicationRounded';
 import FileDownloadRoundedIcon from '@mui/icons-material/FileDownloadRounded';
+import AssessmentRoundedIcon from '@mui/icons-material/AssessmentRounded';
+import LogoutRoundedIcon from '@mui/icons-material/LogoutRounded';
+import AccountCircleRoundedIcon from '@mui/icons-material/AccountCircleRounded';
 
 import { theme } from './theme';
-import type { MasterItem, ScanVerificationResult } from './types';
+import type { MasterItem, ScanVerificationResult, EmployeeUser } from './types';
 import { IPadScanner } from './components/IPadScanner';
 import { MasterDataView } from './components/MasterDataView';
-import { fetchMasterItemsFromSupabase } from './lib/supabaseService';
+import { StockReconciliationView } from './components/StockReconciliationView';
+import { LoginScreen } from './components/LoginScreen';
+import {
+  fetchMasterItemsFromSupabase,
+  fetchScanHistoryFromSupabase,
+  clearSupabaseScanLogs,
+} from './lib/supabaseService';
 import { isSupabaseConfigured } from './lib/supabaseClient';
 import { exportScanHistoryToExcel } from './utils/excelParser';
 
 const drawerWidth = 260;
 
-type MenuTab = 'scan' | 'master' | 'history';
+type MenuTab = 'scan' | 'reconcile' | 'master' | 'history';
 
 export default function App() {
   const [mobileOpen, setMobileOpen] = useState(false);
   const [desktopOpen, setDesktopOpen] = useState(false); // ค่าเริ่มต้นปิดไว้ เพื่อให้ iPad มีพื้นที่เต็มจอ ไม่บีบ UI
   const [currentTab, setCurrentTab] = useState<MenuTab>('scan');
 
+  // Employee Login Session Management
+  const [currentUser, setCurrentUser] = useState<EmployeeUser | null>(() => {
+    try {
+      const saved = localStorage.getItem('cstd_auth_user');
+      return saved ? JSON.parse(saved) : null;
+    } catch {
+      return null;
+    }
+  });
+
+  const handleLoginSuccess = (user: EmployeeUser) => {
+    setCurrentUser(user);
+    try {
+      localStorage.setItem('cstd_auth_user', JSON.stringify(user));
+    } catch (e) {
+      console.warn('Cannot persist user session:', e);
+    }
+    setToast({
+      open: true,
+      message: `ยินดีต้อนรับ ${user.fullName} (${user.employeeId})`,
+      severity: 'success',
+    });
+  };
+
+  const handleLogout = () => {
+    if (window.confirm('คุณต้องการออกจากระบบหรือไม่?')) {
+      setCurrentUser(null);
+      try {
+        localStorage.removeItem('cstd_auth_user');
+      } catch (e) {
+        console.warn('Cannot clear user session:', e);
+      }
+      setToast({
+        open: true,
+        message: 'ออกจากระบบเรียบร้อยแล้ว',
+        severity: 'info',
+      });
+    }
+  };
+
   // Master Data ดึงจาก Supabase เป็นหลัก (ไม่บันทึกลง LocalStorage อีกต่อไป)
   const [masterItems, setMasterItems] = useState<MasterItem[]>([]);
   const [loadingMaster, setLoadingMaster] = useState(false);
 
   const [scanHistory, setScanHistory] = useState<ScanVerificationResult[]>([]);
+  const [clearingHistory, setClearingHistory] = useState(false);
   const [toast, setToast] = useState<{ open: boolean; message: string; severity: 'success' | 'warning' | 'error' | 'info' }>({
     open: false,
     message: '',
     severity: 'info',
   });
 
-  // ฟังก์ชันดึงข้อมูล Master Data จาก Supabase
+  // ฟังก์ชันดึงข้อมูล Master Data และประวัติการสแกนจาก Supabase
   const loadDataFromSupabase = useCallback(async () => {
     if (!isSupabaseConfigured) return;
 
     setLoadingMaster(true);
     try {
-      const items = await fetchMasterItemsFromSupabase();
+      const [items, logs] = await Promise.all([
+        fetchMasterItemsFromSupabase(),
+        fetchScanHistoryFromSupabase(),
+      ]);
       setMasterItems(items);
+      setScanHistory(logs);
     } catch (err: unknown) {
       console.warn('Could not fetch from Supabase on init:', err);
     } finally {
@@ -105,6 +159,28 @@ export default function App() {
 
   const handleScanResult = (result: ScanVerificationResult) => {
     setScanHistory((prev) => [result, ...prev]);
+
+    // อัปเดตยอดนับจริงล่าสุดใน masterItems ทันที เพื่อให้หน้า Stock Reconciliation ตรงกัน
+    const nowIso = new Date().toISOString();
+    setMasterItems((prev) =>
+      prev.map((m) => {
+        const matchByBarcode = m.barcode && m.barcode.toLowerCase() === result.scannedCode.toLowerCase();
+        const matchByCode =
+          result.item?.itemCode &&
+          m.itemCode &&
+          m.itemCode.toLowerCase() === result.item.itemCode.toLowerCase();
+        if (matchByBarcode || matchByCode) {
+          return {
+            ...m,
+            lastScannedQty: result.quantity ?? 1,
+            lastScannedAt: nowIso,
+            lastComment: result.comment || '',
+          };
+        }
+        return m;
+      })
+    );
+
     setToast({
       open: true,
       message: result.message,
@@ -112,14 +188,43 @@ export default function App() {
     });
   };
 
-  const handleClearHistory = () => {
-    if (window.confirm('คุณต้องการล้างประวัติการสแกนทั้งหมดหรือไม่?')) {
+  const handleClearHistory = async () => {
+    if (
+      !window.confirm(
+        'คุณต้องการล้างประวัติการสแกนทั้งหมดออกจาก Supabase ใช่หรือไม่? (ยอดนับจริงทั้งหมดในหน้า Stock Reconciliation จะถูกรีเซ็ตด้วย)'
+      )
+    ) {
+      return;
+    }
+
+    setClearingHistory(true);
+    try {
+      await clearSupabaseScanLogs();
       setScanHistory([]);
+      // ล้างค่า lastScannedQty / lastScannedAt ออกจาก state ทันทีและรีเฟรชจาก Supabase
+      setMasterItems((prev) =>
+        prev.map((m) => ({
+          ...m,
+          lastScannedQty: undefined,
+          lastScannedAt: undefined,
+          lastComment: undefined,
+        }))
+      );
+      await loadDataFromSupabase();
       setToast({
         open: true,
-        message: 'ล้างประวัติการสแกนเรียบร้อยแล้ว',
-        severity: 'info',
+        message: 'ล้างประวัติการสแกนและยอดนับจริงบน Supabase เรียบร้อยแล้ว',
+        severity: 'success',
       });
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : String(err);
+      setToast({
+        open: true,
+        message: msg,
+        severity: 'error',
+      });
+    } finally {
+      setClearingHistory(false);
     }
   };
 
@@ -134,10 +239,16 @@ export default function App() {
       desc: 'สแกน Barcode ค้นหาใน Supabase',
     },
     {
+      id: 'reconcile' as MenuTab,
+      label: 'Stock Reconciliation',
+      icon: <AssessmentRoundedIcon />,
+      desc: 'เทียบยอดระบบหลัก vs นับจริง',
+    },
+    {
       id: 'master' as MenuTab,
-      label: 'Supabase Master Data',
+      label: 'Manual Master',
       icon: <StorageRoundedIcon />,
-      desc: 'Import Excel ตรงเข้า Supabase',
+      desc: 'ข้อมูลและยอดนับจริงยาและเวชภัณฑ์',
     },
     {
       id: 'history' as MenuTab,
@@ -223,8 +334,25 @@ export default function App() {
         })}
       </List>
 
-      {/* Bottom Master Stats */}
+      {/* Bottom Master Stats & User Session */}
       <Box sx={{ mt: 'auto', p: 2, borderRadius: 3, bgcolor: '#f1f5f9', border: '1px solid #e2e8f0' }}>
+        {currentUser && (
+          <Box sx={{ mb: 1.5, pb: 1.5, borderBottom: '1px dashed #cbd5e1' }}>
+            <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
+              <AccountCircleRoundedIcon sx={{ color: 'primary.main', fontSize: 20 }} />
+              <Typography variant="caption" sx={{ fontWeight: 800, color: '#0f172a' }}>
+                ผู้ใช้งานปัจจุบัน
+              </Typography>
+            </Box>
+            <Typography variant="body2" sx={{ fontWeight: 700, color: 'primary.main', mt: 0.3 }}>
+              {currentUser.fullName}
+            </Typography>
+            <Typography variant="caption" sx={{ color: '#64748b', display: 'block' }}>
+              รหัส: {currentUser.employeeId} {currentUser.department ? `(${currentUser.department})` : ''}
+            </Typography>
+          </Box>
+        )}
+
         <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, mb: 0.5 }}>
           <StorageRoundedIcon sx={{ fontSize: 18, color: 'primary.main' }} />
           <Typography variant="caption" sx={{ fontWeight: 800, color: '#1e293b' }}>
@@ -240,6 +368,26 @@ export default function App() {
       </Box>
     </Box>
   );
+
+  // ถ้ายังไม่ได้เข้าสู่ระบบ ให้แสดงหน้าจอ LoginScreen ก่อนใช้งาน
+  if (!currentUser) {
+    return (
+      <ThemeProvider theme={theme}>
+        <CssBaseline />
+        <LoginScreen onLoginSuccess={handleLoginSuccess} />
+        <Snackbar
+          open={toast.open}
+          autoHideDuration={3000}
+          onClose={() => setToast((prev) => ({ ...prev, open: false }))}
+          anchorOrigin={{ vertical: 'bottom', horizontal: 'center' }}
+        >
+          <Alert severity={toast.severity} sx={{ borderRadius: 3, fontWeight: 700 }}>
+            {toast.message}
+          </Alert>
+        </Snackbar>
+      </ThemeProvider>
+    );
+  }
 
   return (
     <ThemeProvider theme={theme}>
@@ -314,13 +462,30 @@ export default function App() {
                   sx={{ fontWeight: 700, fontSize: { xs: '0.72rem', sm: '0.8rem' } }}
                 />
               </Tooltip>
-              <Chip
-                label="iPad Ready"
-                color="success"
-                size="small"
-                variant="outlined"
-                sx={{ fontWeight: 700, display: { xs: 'none', sm: 'inline-flex' } }}
-              />
+              {currentUser && (
+                <Chip
+                  avatar={<Avatar sx={{ bgcolor: 'secondary.main', color: '#fff' }}>{currentUser.fullName.charAt(0)}</Avatar>}
+                  label={`${currentUser.employeeId}`}
+                  color="secondary"
+                  size="small"
+                  variant="outlined"
+                  sx={{ fontWeight: 700, display: { xs: 'none', sm: 'inline-flex' } }}
+                />
+              )}
+              <Tooltip title="ออกจากระบบ (Logout)">
+                <IconButton
+                  color="error"
+                  size="small"
+                  onClick={handleLogout}
+                  sx={{
+                    borderRadius: 2,
+                    bgcolor: alpha('#ef4444', 0.08),
+                    '&:hover': { bgcolor: alpha('#ef4444', 0.16) },
+                  }}
+                >
+                  <LogoutRoundedIcon fontSize="small" />
+                </IconButton>
+              </Tooltip>
             </Box>
           </Toolbar>
         </AppBar>
@@ -391,14 +556,15 @@ export default function App() {
             {/* TAB 1: IPAD SCAN CHECK (SEARCH IN SUPABASE) */}
             {currentTab === 'scan' && (
               <>
-                <Grid container spacing={2.5} sx={{ mb: 3 }}>
-                  <Grid size={{ xs: 12, sm: 6 }}>
+                {/* Stats Bar - Compact & Mobile-friendly */}
+                <Grid container spacing={1.5} sx={{ mb: 2 }}>
+                  <Grid size={{ xs: 6, sm: 6 }}>
                     <Paper
                       elevation={0}
                       sx={{
-                        p: 2.5,
-                        borderRadius: 3.5,
-                        border: '1px solid rgba(16, 185, 129, 0.2)',
+                        p: { xs: 1.5, sm: 2 },
+                        borderRadius: 3,
+                        border: '1px solid rgba(16, 185, 129, 0.25)',
                         background: 'linear-gradient(135deg, #ffffff 0%, #f0fdf4 100%)',
                         display: 'flex',
                         alignItems: 'center',
@@ -406,26 +572,23 @@ export default function App() {
                       }}
                     >
                       <Box>
-                        <Typography variant="caption" sx={{ fontWeight: 700, color: '#059669' }}>
-                          MATCHED / บันทึกข้อมูลสำเร็จ
+                        <Typography variant="caption" sx={{ fontWeight: 700, color: '#059669', fontSize: { xs: '0.72rem', sm: '0.8rem' } }}>
+                          MATCHED (ตรวจพบ)
                         </Typography>
-                        <Typography variant="h4" sx={{ fontWeight: 800, color: '#065f46', mt: 0.5 }}>
+                        <Typography variant="h5" sx={{ fontWeight: 800, color: '#065f46', mt: 0.3 }}>
                           {totalFound}
                         </Typography>
-                        <Typography variant="caption" color="text.secondary">
-                          จับคู่บาร์โค้ดยาได้ถูกต้องจาก Cloud
-                        </Typography>
                       </Box>
-                      <CheckCircleRoundedIcon sx={{ fontSize: 38, color: '#10b981' }} />
+                      <CheckCircleRoundedIcon sx={{ fontSize: { xs: 28, sm: 34 }, color: '#10b981' }} />
                     </Paper>
                   </Grid>
 
-                  <Grid size={{ xs: 12, sm: 6 }}>
+                  <Grid size={{ xs: 6, sm: 6 }}>
                     <Paper
                       elevation={0}
                       sx={{
-                        p: 2.5,
-                        borderRadius: 3.5,
+                        p: { xs: 1.5, sm: 2 },
+                        borderRadius: 3,
                         border: '1px solid rgba(100, 116, 139, 0.2)',
                         background: 'linear-gradient(135deg, #ffffff 0%, #f8fafc 100%)',
                         display: 'flex',
@@ -434,17 +597,14 @@ export default function App() {
                       }}
                     >
                       <Box>
-                        <Typography variant="caption" sx={{ fontWeight: 700, color: '#475569' }}>
-                          NOT FOUND / ไม่พบข้อมูล
+                        <Typography variant="caption" sx={{ fontWeight: 700, color: '#475569', fontSize: { xs: '0.72rem', sm: '0.8rem' } }}>
+                          NOT FOUND (ไม่พบ)
                         </Typography>
-                        <Typography variant="h4" sx={{ fontWeight: 800, color: '#334155', mt: 0.5 }}>
+                        <Typography variant="h5" sx={{ fontWeight: 800, color: '#334155', mt: 0.3 }}>
                           {totalNotFound}
                         </Typography>
-                        <Typography variant="caption" color="text.secondary">
-                          ไม่มีรหัสนี้ในตาราง Supabase
-                        </Typography>
                       </Box>
-                      <WarningAmberRoundedIcon sx={{ fontSize: 38, color: '#64748b' }} />
+                      <WarningAmberRoundedIcon sx={{ fontSize: { xs: 28, sm: 34 }, color: '#64748b' }} />
                     </Paper>
                   </Grid>
                 </Grid>
@@ -453,6 +613,7 @@ export default function App() {
                 <IPadScanner
                   masterItems={masterItems}
                   onScanResult={handleScanResult}
+                  currentUser={currentUser}
                 />
 
                 {/* Recent Scan History */}
@@ -460,7 +621,7 @@ export default function App() {
                   <Paper
                     elevation={0}
                     sx={{
-                      borderRadius: 4,
+                      borderRadius: 0,
                       p: 2.5,
                       border: '1px solid rgba(226, 232, 240, 0.8)',
                       bgcolor: '#ffffff',
@@ -477,7 +638,7 @@ export default function App() {
                           color="success"
                           startIcon={<FileDownloadRoundedIcon />}
                           onClick={() => exportScanHistoryToExcel(scanHistory)}
-                          sx={{ borderRadius: 2, fontWeight: 700 }}
+                          sx={{ borderRadius: 1.5, fontWeight: 700 }}
                         >
                           Export Excel
                         </Button>
@@ -491,17 +652,17 @@ export default function App() {
                       </Box>
                     </Box>
 
-                    <TableContainer>
+                    <TableContainer sx={{ borderRadius: 0, border: '1px solid #e2e8f0' }}>
                       <Table size="small">
                         <TableHead sx={{ bgcolor: '#f8fafc' }}>
                           <TableRow>
-                            <TableCell sx={{ fontWeight: 700 }}>Time Stamp (เวลาบันทึก)</TableCell>
-                            <TableCell sx={{ fontWeight: 700 }}>BARCODE</TableCell>
-                            <TableCell sx={{ fontWeight: 700 }}>Code (รหัสยา)</TableCell>
-                            <TableCell sx={{ fontWeight: 700 }}>Name (ชื่อยา / สินค้า)</TableCell>
-                            <TableCell align="center" sx={{ fontWeight: 700 }}>จำนวน</TableCell>
-                            <TableCell sx={{ fontWeight: 700 }}>คอมเมนต์ / หมายเหตุ</TableCell>
-                            <TableCell align="center" sx={{ fontWeight: 700 }}>สถานะ</TableCell>
+                            <TableCell sx={{ fontWeight: 700, bgcolor: '#f8fafc' }}>Time Stamp (เวลาบันทึก)</TableCell>
+                            <TableCell sx={{ fontWeight: 700, bgcolor: '#f8fafc' }}>BARCODE</TableCell>
+                            <TableCell sx={{ fontWeight: 700, bgcolor: '#f8fafc' }}>Code (รหัสยา)</TableCell>
+                            <TableCell sx={{ fontWeight: 700, bgcolor: '#f8fafc' }}>Name (ชื่อยา / สินค้า)</TableCell>
+                            <TableCell align="center" sx={{ fontWeight: 700, bgcolor: '#f8fafc' }}>จำนวน</TableCell>
+                            <TableCell sx={{ fontWeight: 700, bgcolor: '#f8fafc' }}>คอมเมนต์ / หมายเหตุ</TableCell>
+                            <TableCell align="center" sx={{ fontWeight: 700, bgcolor: '#f8fafc' }}>สถานะ</TableCell>
                           </TableRow>
                         </TableHead>
                         <TableBody>
@@ -552,24 +713,34 @@ export default function App() {
               </>
             )}
 
-            {/* TAB 2: SUPABASE MASTER DATA */}
+            {/* TAB 2: STOCK RECONCILIATION & VARIANCE */}
+            {currentTab === 'reconcile' && (
+              <StockReconciliationView
+                masterItems={masterItems}
+                onRefreshData={loadDataFromSupabase}
+                isLoading={loadingMaster}
+              />
+            )}
+
+            {/* TAB 3: SUPABASE MASTER DATA */}
             {currentTab === 'master' && (
               <MasterDataView
                 masterItems={masterItems}
                 onRefreshFromSupabase={loadDataFromSupabase}
                 isLoading={loadingMaster}
+                currentUser={currentUser}
               />
             )}
 
-            {/* TAB 3: SCAN HISTORY */}
+            {/* TAB 4: SCAN HISTORY */}
             {currentTab === 'history' && (
               <Paper
                 elevation={0}
                 sx={{
-                  borderRadius: 4,
+                  borderRadius: 0,
                   border: '1px solid rgba(226, 232, 240, 0.8)',
                   bgcolor: '#ffffff',
-                  p: 3,
+                  p: { xs: 2, sm: 3 },
                 }}
               >
                 <Box
@@ -597,7 +768,7 @@ export default function App() {
                         startIcon={<FileDownloadRoundedIcon />}
                         onClick={() => exportScanHistoryToExcel(scanHistory)}
                         sx={{
-                          borderRadius: 2.5,
+                          borderRadius: 1.5,
                           fontWeight: 700,
                           boxShadow: '0 4px 14px rgba(16, 185, 129, 0.25)',
                         }}
@@ -606,30 +777,31 @@ export default function App() {
                       </Button>
                     )}
 
-                    {scanHistory.length > 0 && (
+                    {(scanHistory.length > 0 || masterItems.some((m) => m.lastScannedQty !== undefined)) && (
                       <Button
                         variant="outlined"
                         color="error"
                         onClick={handleClearHistory}
-                        sx={{ borderRadius: 2.5 }}
+                        disabled={clearingHistory}
+                        sx={{ borderRadius: 1.5 }}
                       >
-                        ล้างประวัติการสแกน
+                        {clearingHistory ? 'กำลังล้างข้อมูล...' : 'ล้างประวัติการสแกน'}
                       </Button>
                     )}
                   </Box>
                 </Box>
 
-                <TableContainer>
+                <TableContainer sx={{ borderRadius: 0, border: '1px solid #e2e8f0' }}>
                   <Table>
                     <TableHead sx={{ bgcolor: '#f8fafc' }}>
                       <TableRow>
-                        <TableCell sx={{ fontWeight: 700 }}>Time Stamp (เวลาบันทึก)</TableCell>
-                        <TableCell sx={{ fontWeight: 700 }}>BARCODE ที่สแกน</TableCell>
-                        <TableCell sx={{ fontWeight: 700 }}>Code (รหัสยา)</TableCell>
-                        <TableCell sx={{ fontWeight: 700 }}>Name (ชื่อยา / สินค้า)</TableCell>
-                        <TableCell align="center" sx={{ fontWeight: 700 }}>จำนวน</TableCell>
-                        <TableCell sx={{ fontWeight: 700 }}>คอมเมนต์ / หมายเหตุ</TableCell>
-                        <TableCell align="center" sx={{ fontWeight: 700 }}>สถานะ</TableCell>
+                        <TableCell sx={{ fontWeight: 700, bgcolor: '#f8fafc' }}>Time Stamp (เวลาบันทึก)</TableCell>
+                        <TableCell sx={{ fontWeight: 700, bgcolor: '#f8fafc' }}>BARCODE ที่สแกน</TableCell>
+                        <TableCell sx={{ fontWeight: 700, bgcolor: '#f8fafc' }}>Code (รหัสยา)</TableCell>
+                        <TableCell sx={{ fontWeight: 700, bgcolor: '#f8fafc' }}>Name (ชื่อยา / สินค้า)</TableCell>
+                        <TableCell align="center" sx={{ fontWeight: 700, bgcolor: '#f8fafc' }}>จำนวน</TableCell>
+                        <TableCell sx={{ fontWeight: 700, bgcolor: '#f8fafc' }}>คอมเมนต์ / หมายเหตุ</TableCell>
+                        <TableCell align="center" sx={{ fontWeight: 700, bgcolor: '#f8fafc' }}>สถานะ</TableCell>
                       </TableRow>
                     </TableHead>
                     <TableBody>

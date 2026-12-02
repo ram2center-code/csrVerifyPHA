@@ -32,10 +32,14 @@ html, body {
 /* ปรับแต่งกล้องของ Html5Qrcode ให้พอดีกับหน้าจอมือถือและ iPad ทุกขนาด */
 #ipad-scanner-viewport video {
   width: 100% !important;
-  height: auto !important;
-  max-height: 55vh;
+  height: 100% !important;
+  max-height: 280px !important;
   object-fit: cover !important;
   border-radius: 12px;
+}
+
+#ipad-scanner-viewport {
+  border: none !important;
 }
 
 #ipad-scanner-viewport img[alt="Info icon"] {

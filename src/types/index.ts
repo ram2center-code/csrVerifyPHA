@@ -16,7 +16,17 @@ export interface MasterItem {
   lastScannedQty?: number;   // จำนวนล่าสุดที่เคยสแกนบันทึกไว้
   lastScannedAt?: string;    // เวลาที่เคยสแกนบันทึกล่าสุด
   lastComment?: string;      // คอมเมนต์ล่าสุด
+  systemStockQty?: number;   // ยอดจำนวนในระบบหลัก (System Stock Balance) ที่นำเข้าจากไฟล์ระบบหลัก
+  systemStockUpdatedAt?: string; // วันเวลาที่อัปเดตยอดระบบหลัก
   rawExtra?: Record<string, any>; // ข้อมูลคอลัมน์อื่นๆ ใน Excel ทั้งหมด
+}
+
+export interface SystemStockImportItem {
+  barcode?: string;
+  itemCode?: string;
+  itemName?: string;
+  systemStockQty: number;
+  unitName?: string;
 }
 
 export interface ScanVerificationResult {
@@ -24,12 +34,23 @@ export interface ScanVerificationResult {
   scannedCode: string;
   found: boolean;
   item?: MasterItem;
-  quantity?: number;         // จำนวนที่นับ / ตรวจสอบ
+  quantity?: number;         // จำนวนที่นับ / ตรวจสอบจริงรอบนี้ (Physical Count)
+  systemStockQty?: number;   // ยอดในระบบหลักตอนที่ตรวจ (System Balance)
+  diffQty?: number;          // ผลต่าง (Physical - System): ลบ=ขาด, บวก=เกิน, 0=ตรง
   comment?: string;          // ข้อความคอมเมนต์ / หมายเหตุ
   savedAt?: string;          // Timestamp เวลาตอนกดยืนยันบันทึก
   verificationStatus: 'VALID' | 'EXPIRED' | 'NOT_FOUND' | 'RECALLED' | 'WARNING';
   message: string;
   verifiedBy?: string;
+}
+
+export interface EmployeeUser {
+  id: string;
+  employeeId: string;
+  fullName: string;
+  department?: string;
+  role?: 'admin' | 'operator';
+  isActive?: boolean;
 }
 
 export interface VerificationItem {
