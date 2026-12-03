@@ -516,13 +516,14 @@ export const StockReconciliationView: React.FC<StockReconciliationViewProps> = (
                 <TableCell align="center" sx={{ fontWeight: 700, bgcolor: '#f8fafc' }}>นับได้จริง</TableCell>
                 <TableCell align="center" sx={{ fontWeight: 700, bgcolor: '#f8fafc' }}>ผลต่าง (Diff)</TableCell>
                 <TableCell align="center" sx={{ fontWeight: 700, bgcolor: '#f8fafc' }}>สถานะ</TableCell>
+                <TableCell sx={{ fontWeight: 700, bgcolor: '#f8fafc' }}>ผู้บันทึก</TableCell>
                 <TableCell sx={{ fontWeight: 700, bgcolor: '#f8fafc' }}>นับล่าสุดเมื่อ</TableCell>
               </TableRow>
             </TableHead>
             <TableBody>
               {filteredItems.length === 0 ? (
                 <TableRow>
-                  <TableCell colSpan={8} align="center" sx={{ py: 6 }}>
+                  <TableCell colSpan={9} align="center" sx={{ py: 6 }}>
                     <Typography variant="body1" color="text.secondary">
                       ไม่พบข้อมูลที่ตรงกับเงื่อนไข
                     </Typography>
@@ -596,6 +597,9 @@ export const StockReconciliationView: React.FC<StockReconciliationViewProps> = (
                         ) : (
                           <Chip label={`ขาด ${diff}`} color="error" size="small" sx={{ fontWeight: 700 }} />
                         )}
+                      </TableCell>
+                      <TableCell sx={{ fontWeight: 600, color: row.lastVerifiedBy ? '#0369a1' : '#94a3b8', fontSize: '0.82rem', whiteSpace: 'nowrap' }}>
+                        {row.lastVerifiedBy || '-'}
                       </TableCell>
                       <TableCell sx={{ color: '#64748b', fontSize: '0.8rem', whiteSpace: 'nowrap' }}>
                         {row.lastScannedAt ? new Date(row.lastScannedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) + ` (${new Date(row.lastScannedAt).toISOString().split('T')[0]})` : '-'}

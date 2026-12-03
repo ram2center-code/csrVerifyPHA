@@ -16,6 +16,7 @@ export interface MasterItem {
   lastScannedQty?: number;   // จำนวนล่าสุดที่เคยสแกนบันทึกไว้
   lastScannedAt?: string;    // เวลาที่เคยสแกนบันทึกล่าสุด
   lastComment?: string;      // คอมเมนต์ล่าสุด
+  lastVerifiedBy?: string;   // ผู้บันทึกล่าสุด (รหัสพนักงาน - ชื่อ)
   systemStockQty?: number;   // ยอดจำนวนในระบบหลัก (System Stock Balance) ที่นำเข้าจากไฟล์ระบบหลัก
   systemStockUpdatedAt?: string; // วันเวลาที่อัปเดตยอดระบบหลัก
   rawExtra?: Record<string, any>; // ข้อมูลคอลัมน์อื่นๆ ใน Excel ทั้งหมด
@@ -51,6 +52,7 @@ export interface EmployeeUser {
   department?: string;
   role?: 'admin' | 'operator';
   isActive?: boolean;
+  createdAt?: string;
 }
 
 export interface VerificationItem {

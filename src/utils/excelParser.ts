@@ -248,6 +248,7 @@ export const exportMasterDataToExcel = (items: MasterItem[]) => {
     'Name': item.itemName || '',
     'Unit Name': item.unitName || '',
     'จำนวนล่าสุด': item.lastScannedQty !== undefined ? item.lastScannedQty : '',
+    'ผู้บันทึกล่าสุด': item.lastVerifiedBy || '',
     'หมายเหตุล่าสุด': item.lastComment || '',
     'สแกนล่าสุดเมื่อ': item.lastScannedAt ? new Date(item.lastScannedAt).toLocaleString('th-TH') : '',
   }));
@@ -279,6 +280,7 @@ export const exportScanHistoryToExcel = (logs: any[]) => {
     'จำนวน': log.quantity !== undefined ? log.quantity : 1,
     'หน่วยนับ (Unit)': log.item?.unitName || '',
     'คอมเมนต์ / หมายเหตุ': log.comment || '',
+    'ผู้บันทึก (Verified By)': log.verifiedBy || '',
     'สถานะการตรวจ': log.found ? 'MATCHED' : 'NOT FOUND',
   }));
 
@@ -554,6 +556,7 @@ export const exportReconciliationReportToExcel = (items: MasterItem[]) => {
       'ผลต่าง (Diff)': diff !== null ? (diff > 0 ? `+${diff}` : diff) : '-',
       'สถานะการกระทบยอด': diffStatus,
       'หน่วยนับ': item.unitName || '',
+      'ผู้บันทึกล่าสุด': item.lastVerifiedBy || '-',
       'นับจริงล่าสุดเมื่อ': item.lastScannedAt ? new Date(item.lastScannedAt).toLocaleString('th-TH') : '-',
       'หมายเหตุล่าสุด': item.lastComment || '',
     };

@@ -1,4 +1,4 @@
-import React, { useState, useRef, type ChangeEvent } from 'react';
+import React, { useState, useRef, useMemo, type ChangeEvent } from 'react';
 import {
   Box,
   Button,
@@ -19,6 +19,10 @@ import {
   TextField,
   InputAdornment,
   LinearProgress,
+  FormControl,
+  InputLabel,
+  Select,
+  MenuItem,
 } from '@mui/material';
 import DownloadRoundedIcon from '@mui/icons-material/DownloadRounded';
 import DeleteSweepRoundedIcon from '@mui/icons-material/DeleteSweepRounded';
@@ -28,6 +32,7 @@ import MedicationRoundedIcon from '@mui/icons-material/MedicationRounded';
 import CloudUploadRoundedIcon from '@mui/icons-material/CloudUploadRounded';
 import RefreshRoundedIcon from '@mui/icons-material/RefreshRounded';
 import NetworkCheckRoundedIcon from '@mui/icons-material/NetworkCheckRounded';
+import FilterAltOffRoundedIcon from '@mui/icons-material/FilterAltOffRounded';
 
 import type { MasterItem, EmployeeUser } from '../types';
 import { parseExcelFile, exportTemplateExcel, exportMasterDataToExcel } from '../utils/excelParser';
@@ -56,6 +61,9 @@ export const MasterDataView: React.FC<MasterDataViewProps> = ({
   const [testingConn, setTestingConn] = useState(false);
   const [cloudProgress, setCloudProgress] = useState(0);
   const [searchFilter, setSearchFilter] = useState('');
+  const [searchField, setSearchField] = useState<'all' | 'barcode' | 'itemCode' | 'itemName'>('all');
+  const [medicineTypeFilter, setMedicineTypeFilter] = useState<string>('all');
+  const [unitFilter, setUnitFilter] = useState<string>('all');
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [cloudSuccessMsg, setCloudSuccessMsg] = useState<string | null>(null);
   const [connectionStatus, setConnectionStatus] = useState<{
@@ -162,16 +170,67 @@ export const MasterDataView: React.FC<MasterDataViewProps> = ({
     }
   };
 
-  const filteredItems = masterItems.filter((item) => {
-    const q = searchFilter.toLowerCase();
-    return (
-      item.barcode.toLowerCase().includes(q) ||
-      item.itemCode.toLowerCase().includes(q) ||
-      item.itemName.toLowerCase().includes(q) ||
-      (item.medicineType && item.medicineType.toLowerCase().includes(q)) ||
-      (item.unitName && item.unitName.toLowerCase().includes(q))
-    );
-  });
+  const medicineTypeOptions = useMemo(() => {
+    const set = new Set<string>();
+    masterItems.forEach((item) => {
+      const val = (item.medicineType || '').trim();
+      if (val) set.add(val);
+    });
+    return Array.from(set).sort((a, b) => a.localeCompare(b, 'th'));
+  }, [masterItems]);
+
+  const unitOptions = useMemo(() => {
+    const set = new Set<string>();
+    masterItems.forEach((item) => {
+      const val = (item.unitName || '').trim();
+      if (val) set.add(val);
+    });
+    return Array.from(set).sort((a, b) => a.localeCompare(b, 'th'));
+  }, [masterItems]);
+
+  const trimmedSearch = searchFilter.trim();
+  const hasSearchQuery = trimmedSearch.length > 0;
+  const hasActiveFilter = hasSearchQuery || medicineTypeFilter !== 'all' || unitFilter !== 'all';
+
+  const handleResetFilters = () => {
+    setSearchFilter('');
+    setSearchField('all');
+    setMedicineTypeFilter('all');
+    setUnitFilter('all');
+  };
+
+  const filteredItems = useMemo(() => {
+    if (!hasActiveFilter) return [];
+    const q = trimmedSearch.toLowerCase();
+
+    return masterItems.filter((item) => {
+      if (medicineTypeFilter !== 'all' && (item.medicineType || '').trim() !== medicineTypeFilter) {
+        return false;
+      }
+      if (unitFilter !== 'all' && (item.unitName || '').trim() !== unitFilter) {
+        return false;
+      }
+      if (!q) return true;
+
+      if (searchField === 'barcode') {
+        return item.barcode.toLowerCase().includes(q);
+      }
+      if (searchField === 'itemCode') {
+        return item.itemCode.toLowerCase().includes(q);
+      }
+      if (searchField === 'itemName') {
+        return item.itemName.toLowerCase().includes(q);
+      }
+
+      return (
+        item.barcode.toLowerCase().includes(q) ||
+        item.itemCode.toLowerCase().includes(q) ||
+        item.itemName.toLowerCase().includes(q) ||
+        (item.medicineType && item.medicineType.toLowerCase().includes(q)) ||
+        (item.unitName && item.unitName.toLowerCase().includes(q))
+      );
+    });
+  }, [hasActiveFilter, masterItems, trimmedSearch, searchField, medicineTypeFilter, unitFilter]);
 
   return (
     <Box>
@@ -378,126 +437,237 @@ export const MasterDataView: React.FC<MasterDataViewProps> = ({
             p: 2.5,
             borderBottom: '1px solid #f1f5f9',
             display: 'flex',
-            flexDirection: { xs: 'column', sm: 'row' },
-            justifyContent: 'space-between',
-            alignItems: { xs: 'flex-start', sm: 'center' },
+            flexDirection: 'column',
             gap: 2,
           }}
         >
-          <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.5 }}>
-            <Typography variant="h6" sx={{ fontWeight: 800 }}>
-              รายการข้อมูลยาในฐานข้อมูล Supabase
-            </Typography>
-            <Chip
-              label={`${masterItems.length} รายการบน Cloud`}
-              size="small"
-              color="primary"
-              sx={{ fontWeight: 700 }}
-            />
+          {/* Title & Count Row */}
+          <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 1.5 }}>
+            <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.5, flexWrap: 'wrap' }}>
+              <Typography variant="h6" sx={{ fontWeight: 800 }}>
+                รายการข้อมูลยาในฐานข้อมูล Supabase
+              </Typography>
+              <Chip
+                label={`${masterItems.length} รายการบน Cloud`}
+                size="small"
+                color="primary"
+                sx={{ fontWeight: 700 }}
+              />
+              {hasActiveFilter && (
+                <Chip
+                  label={`พบ ${filteredItems.length} รายการ`}
+                  size="small"
+                  color="success"
+                  variant="outlined"
+                  sx={{ fontWeight: 700 }}
+                />
+              )}
+            </Box>
+
+            {hasActiveFilter && (
+              <Button
+                size="small"
+                variant="outlined"
+                color="inherit"
+                startIcon={<FilterAltOffRoundedIcon />}
+                onClick={handleResetFilters}
+                sx={{ borderRadius: 1.5, borderColor: '#cbd5e1', color: '#475569', fontWeight: 700 }}
+              >
+                ล้างตัวกรอง
+              </Button>
+            )}
           </Box>
 
-          <TextField
-            size="small"
-            placeholder="ค้นหาด้วย BARCODE, Code, ชื่อยา Name หรือชนิดยา..."
-            value={searchFilter}
-            onChange={(e) => setSearchFilter(e.target.value)}
-            sx={{ width: { xs: '100%', sm: 380 } }}
-            slotProps={{
-              input: {
-                startAdornment: (
-                  <InputAdornment position="start">
-                    <SearchRoundedIcon sx={{ color: 'text.secondary' }} />
-                  </InputAdornment>
-                ),
-                sx: { borderRadius: 1.5, bgcolor: '#f8fafc' },
+          {/* Search & Filters Row */}
+          <Box
+            sx={{
+              display: 'grid',
+              gridTemplateColumns: {
+                xs: '1fr',
+                sm: 'repeat(2, 1fr)',
+                md: '2fr 1fr 1.2fr 1fr',
               },
+              gap: 1.5,
             }}
-          />
+          >
+            {/* ช่องค้นหาหลัก */}
+            <TextField
+              fullWidth
+              size="small"
+              placeholder={
+                searchField === 'barcode'
+                  ? 'ค้นหาเฉพาะ BARCODE...'
+                  : searchField === 'itemCode'
+                  ? 'ค้นหาเฉพาะ Code (รหัสยา)...'
+                  : searchField === 'itemName'
+                  ? 'ค้นหาเฉพาะชื่อยา (Name)...'
+                  : 'ค้นหาด้วย BARCODE, Code, ชื่อยา หรือชนิดยา...'
+              }
+              value={searchFilter}
+              onChange={(e) => setSearchFilter(e.target.value)}
+              slotProps={{
+                input: {
+                  startAdornment: (
+                    <InputAdornment position="start">
+                      <SearchRoundedIcon sx={{ color: 'text.secondary' }} />
+                    </InputAdornment>
+                  ),
+                  sx: { borderRadius: 1.5, bgcolor: '#f8fafc' },
+                },
+              }}
+            />
+
+            {/* ฟิลเตอร์เลือกฟิลด์ที่ค้นหา */}
+            <FormControl fullWidth size="small">
+              <InputLabel>ค้นหาจาก</InputLabel>
+              <Select
+                value={searchField}
+                label="ค้นหาจาก"
+                onChange={(e) => setSearchField(e.target.value as 'all' | 'barcode' | 'itemCode' | 'itemName')}
+                sx={{ borderRadius: 1.5, bgcolor: '#f8fafc' }}
+              >
+                <MenuItem value="all">ทุกคอลัมน์</MenuItem>
+                <MenuItem value="barcode">BARCODE</MenuItem>
+                <MenuItem value="itemCode">Code (รหัสยา)</MenuItem>
+                <MenuItem value="itemName">Name (ชื่อยา)</MenuItem>
+              </Select>
+            </FormControl>
+
+            {/* ฟิลเตอร์ชนิดยา (MEDICINE TYPE) */}
+            <FormControl fullWidth size="small">
+              <InputLabel>ชนิดยา (MEDICINE TYPE)</InputLabel>
+              <Select
+                value={medicineTypeFilter}
+                label="ชนิดยา (MEDICINE TYPE)"
+                onChange={(e) => setMedicineTypeFilter(e.target.value)}
+                sx={{ borderRadius: 1.5, bgcolor: '#f8fafc' }}
+              >
+                <MenuItem value="all">ทุกชนิดยา ({medicineTypeOptions.length})</MenuItem>
+                {medicineTypeOptions.map((type) => (
+                  <MenuItem key={type} value={type}>
+                    {type}
+                  </MenuItem>
+                ))}
+              </Select>
+            </FormControl>
+
+            {/* ฟิลเตอร์หน่วยนับ (Unit Name) */}
+            <FormControl fullWidth size="small">
+              <InputLabel>หน่วยนับ (Unit)</InputLabel>
+              <Select
+                value={unitFilter}
+                label="หน่วยนับ (Unit)"
+                onChange={(e) => setUnitFilter(e.target.value)}
+                sx={{ borderRadius: 1.5, bgcolor: '#f8fafc' }}
+              >
+                <MenuItem value="all">ทุกหน่วยนับ ({unitOptions.length})</MenuItem>
+                {unitOptions.map((unit) => (
+                  <MenuItem key={unit} value={unit}>
+                    {unit}
+                  </MenuItem>
+                ))}
+              </Select>
+            </FormControl>
+          </Box>
         </Box>
 
-        {/* Master Items Table */}
-        <TableContainer sx={{ maxHeight: 520, borderRadius: 0 }}>
-          <Table stickyHeader>
-            <TableHead sx={{ bgcolor: '#f8fafc' }}>
-              <TableRow>
-                <TableCell sx={{ fontWeight: 700, bgcolor: '#f8fafc' }}>MEDICINE TYPE (ชนิดยา)</TableCell>
-                <TableCell sx={{ fontWeight: 700, bgcolor: '#f8fafc' }}>BARCODE (รหัสสแกน)</TableCell>
-                <TableCell sx={{ fontWeight: 700, bgcolor: '#f8fafc' }}>Code (รหัสยา)</TableCell>
-                <TableCell sx={{ fontWeight: 700, bgcolor: '#f8fafc' }}>Name (ชื่อยา / สินค้า)</TableCell>
-                <TableCell sx={{ fontWeight: 700, bgcolor: '#f8fafc' }}>Unit Name (หน่วย)</TableCell>
-                <TableCell align="center" sx={{ fontWeight: 700, bgcolor: '#f8fafc' }}>สถานะ Cloud</TableCell>
-              </TableRow>
-            </TableHead>
-            <TableBody>
-              {isLoading ? (
+        {/* Master Items Table — แสดงรายการเมื่อมีการค้นหาหรือเลือกฟิลเตอร์เท่านั้น */}
+        {isLoading ? (
+          <Box sx={{ py: 6, textAlign: 'center' }}>
+            <CircularProgress size={30} />
+            <Typography variant="body2" color="text.secondary" sx={{ mt: 1 }}>
+              กำลังดึงข้อมูลจาก Supabase Database...
+            </Typography>
+          </Box>
+        ) : !hasActiveFilter ? (
+          <Box sx={{ py: 7, px: 2, textAlign: 'center' }}>
+            <SearchRoundedIcon sx={{ fontSize: 40, color: '#cbd5e1', mb: 1 }} />
+            <Typography variant="body1" sx={{ fontWeight: 700, color: '#475569' }}>
+              {masterItems.length === 0
+                ? 'ยังไม่มีข้อมูลในฐานข้อมูล Supabase'
+                : 'พิมพ์คำค้นหา หรือเลือกตัวกรอง (ชนิดยา / หน่วยนับ) เพื่อแสดงรายการ'}
+            </Typography>
+            <Typography variant="body2" color="text.secondary" sx={{ mt: 0.5 }}>
+              {masterItems.length === 0
+                ? isAdmin
+                  ? 'กรุณากด "Import Excel เข้า Supabase" เพื่อนำเข้าไฟล์ยา'
+                  : 'กรุณาติดต่อผู้ดูแลระบบเพื่อนำเข้าข้อมูล Master Data'
+                : 'สามารถค้นหาด้วย BARCODE, รหัสยา (Code), ชื่อยา หรือกรองตามชนิดยาและหน่วยนับได้ทันที'}
+            </Typography>
+          </Box>
+        ) : (
+          <TableContainer sx={{ maxHeight: 520, borderRadius: 0 }}>
+            <Table stickyHeader>
+              <TableHead sx={{ bgcolor: '#f8fafc' }}>
                 <TableRow>
-                  <TableCell colSpan={6} align="center" sx={{ py: 6 }}>
-                    <CircularProgress size={30} />
-                    <Typography variant="body2" color="text.secondary" sx={{ mt: 1 }}>
-                      กำลังดึงข้อมูลจาก Supabase Database...
-                    </Typography>
-                  </TableCell>
+                  <TableCell sx={{ fontWeight: 700, bgcolor: '#f8fafc' }}>MEDICINE TYPE (ชนิดยา)</TableCell>
+                  <TableCell sx={{ fontWeight: 700, bgcolor: '#f8fafc' }}>BARCODE (รหัสสแกน)</TableCell>
+                  <TableCell sx={{ fontWeight: 700, bgcolor: '#f8fafc' }}>Code (รหัสยา)</TableCell>
+                  <TableCell sx={{ fontWeight: 700, bgcolor: '#f8fafc' }}>Name (ชื่อยา / สินค้า)</TableCell>
+                  <TableCell sx={{ fontWeight: 700, bgcolor: '#f8fafc' }}>Unit Name (หน่วย)</TableCell>
+                  <TableCell align="center" sx={{ fontWeight: 700, bgcolor: '#f8fafc' }}>สถานะ Cloud</TableCell>
                 </TableRow>
-              ) : filteredItems.length === 0 ? (
-                <TableRow>
-                  <TableCell colSpan={6} align="center" sx={{ py: 6 }}>
-                    <Typography variant="body1" color="text.secondary">
-                      {masterItems.length === 0
-                        ? 'ยังไม่มีข้อมูลใน Supabase — กรุณากด "Import Excel เข้า Supabase" เพื่อนำเข้าไฟล์ยา'
-                        : 'ไม่พบรายการที่ตรงกับคำค้นหา'}
-                    </Typography>
-                  </TableCell>
-                </TableRow>
-              ) : (
-                filteredItems.map((row) => (
-                  <TableRow key={row.id} hover>
-                    <TableCell>
-                      <Chip
-                        label={row.medicineType || 'ทั่วไป'}
-                        size="small"
-                        sx={{
-                          fontWeight: 700,
-                          bgcolor: alpha('#0284c7', 0.1),
-                          color: '#0284c7',
-                          borderRadius: 2,
-                        }}
-                      />
-                    </TableCell>
-                    <TableCell sx={{ fontWeight: 800, color: 'primary.main', fontFamily: 'monospace', fontSize: '0.95rem' }}>
-                      {row.barcode}
-                    </TableCell>
-                    <TableCell sx={{ fontWeight: 700, color: '#334155', fontFamily: 'monospace' }}>
-                      {row.itemCode}
-                    </TableCell>
-                    <TableCell sx={{ fontWeight: 700, color: '#0f172a' }}>
-                      {row.itemName}
-                    </TableCell>
-                    <TableCell>
-                      <Chip
-                        label={row.unitName || '-'}
-                        size="small"
-                        variant="outlined"
-                        sx={{ borderColor: '#cbd5e1', fontWeight: 600 }}
-                      />
-                    </TableCell>
-                    <TableCell align="center">
-                      <Chip
-                        label="SUPABASE"
-                        size="small"
-                        sx={{
-                          fontWeight: 700,
-                          fontSize: '0.72rem',
-                          bgcolor: alpha('#10b981', 0.12),
-                          color: '#059669',
-                        }}
-                      />
+              </TableHead>
+              <TableBody>
+                {filteredItems.length === 0 ? (
+                  <TableRow>
+                    <TableCell colSpan={6} align="center" sx={{ py: 6 }}>
+                      <Typography variant="body1" color="text.secondary">
+                        ไม่พบรายการที่ตรงกับเงื่อนไขการค้นหา / ตัวกรองที่เลือก
+                      </Typography>
                     </TableCell>
                   </TableRow>
-                ))
-              )}
-            </TableBody>
-          </Table>
-        </TableContainer>
+                ) : (
+                  filteredItems.map((row) => (
+                    <TableRow key={row.id} hover>
+                      <TableCell>
+                        <Chip
+                          label={row.medicineType || 'ทั่วไป'}
+                          size="small"
+                          sx={{
+                            fontWeight: 700,
+                            bgcolor: alpha('#0284c7', 0.1),
+                            color: '#0284c7',
+                            borderRadius: 2,
+                          }}
+                        />
+                      </TableCell>
+                      <TableCell sx={{ fontWeight: 800, color: 'primary.main', fontFamily: 'monospace', fontSize: '0.95rem' }}>
+                        {row.barcode}
+                      </TableCell>
+                      <TableCell sx={{ fontWeight: 700, color: '#334155', fontFamily: 'monospace' }}>
+                        {row.itemCode}
+                      </TableCell>
+                      <TableCell sx={{ fontWeight: 700, color: '#0f172a' }}>
+                        {row.itemName}
+                      </TableCell>
+                      <TableCell>
+                        <Chip
+                          label={row.unitName || '-'}
+                          size="small"
+                          variant="outlined"
+                          sx={{ borderColor: '#cbd5e1', fontWeight: 600 }}
+                        />
+                      </TableCell>
+                      <TableCell align="center">
+                        <Chip
+                          label="SUPABASE"
+                          size="small"
+                          sx={{
+                            fontWeight: 700,
+                            fontSize: '0.72rem',
+                            bgcolor: alpha('#10b981', 0.12),
+                            color: '#059669',
+                          }}
+                        />
+                      </TableCell>
+                    </TableRow>
+                  ))
+                )}
+              </TableBody>
+            </Table>
+          </TableContainer>
+        )}
       </Card>
     </Box>
   );

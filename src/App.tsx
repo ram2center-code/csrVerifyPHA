@@ -42,12 +42,14 @@ import FileDownloadRoundedIcon from '@mui/icons-material/FileDownloadRounded';
 import AssessmentRoundedIcon from '@mui/icons-material/AssessmentRounded';
 import LogoutRoundedIcon from '@mui/icons-material/LogoutRounded';
 import AccountCircleRoundedIcon from '@mui/icons-material/AccountCircleRounded';
+import ManageAccountsRoundedIcon from '@mui/icons-material/ManageAccountsRounded';
 
 import { theme } from './theme';
 import type { MasterItem, ScanVerificationResult, EmployeeUser } from './types';
 import { IPadScanner } from './components/IPadScanner';
 import { MasterDataView } from './components/MasterDataView';
 import { StockReconciliationView } from './components/StockReconciliationView';
+import { UserManagementView } from './components/UserManagementView';
 import { LoginScreen } from './components/LoginScreen';
 import {
   fetchMasterItemsFromSupabase,
@@ -59,7 +61,7 @@ import { exportScanHistoryToExcel } from './utils/excelParser';
 
 const drawerWidth = 260;
 
-type MenuTab = 'scan' | 'reconcile' | 'master' | 'history';
+type MenuTab = 'scan' | 'reconcile' | 'master' | 'history' | 'users';
 
 export default function App() {
   const [mobileOpen, setMobileOpen] = useState(false);
@@ -78,6 +80,9 @@ export default function App() {
 
   const handleLoginSuccess = (user: EmployeeUser) => {
     setCurrentUser(user);
+    if (user.role?.toLowerCase() !== 'admin' && currentTab === 'users') {
+      setCurrentTab('scan');
+    }
     try {
       localStorage.setItem('cstd_auth_user', JSON.stringify(user));
     } catch (e) {
@@ -93,6 +98,7 @@ export default function App() {
   const handleLogout = () => {
     if (window.confirm('คุณต้องการออกจากระบบหรือไม่?')) {
       setCurrentUser(null);
+      setCurrentTab('scan');
       try {
         localStorage.removeItem('cstd_auth_user');
       } catch (e) {
@@ -175,6 +181,7 @@ export default function App() {
             lastScannedQty: result.quantity ?? 1,
             lastScannedAt: nowIso,
             lastComment: result.comment || '',
+            lastVerifiedBy: result.verifiedBy || '',
           };
         }
         return m;
@@ -208,6 +215,7 @@ export default function App() {
           lastScannedQty: undefined,
           lastScannedAt: undefined,
           lastComment: undefined,
+          lastVerifiedBy: undefined,
         }))
       );
       await loadDataFromSupabase();
@@ -230,6 +238,8 @@ export default function App() {
 
   const totalFound = scanHistory.filter((i) => i.found).length;
   const totalNotFound = scanHistory.filter((i) => !i.found).length;
+
+  const isAdmin = currentUser?.role?.toLowerCase() === 'admin';
 
   const navMenuItems = [
     {
@@ -256,6 +266,16 @@ export default function App() {
       icon: <HistoryRoundedIcon />,
       desc: 'ประวัติการสแกนตรวจสอบ',
     },
+    ...(isAdmin
+      ? [
+          {
+            id: 'users' as MenuTab,
+            label: 'User Management',
+            icon: <ManageAccountsRoundedIcon />,
+            desc: 'จัดการพนักงานและสิทธิ์การใช้งาน',
+          },
+        ]
+      : []),
   ];
 
   const drawerContent = (
@@ -661,6 +681,7 @@ export default function App() {
                             <TableCell sx={{ fontWeight: 700, bgcolor: '#f8fafc' }}>Code (รหัสยา)</TableCell>
                             <TableCell sx={{ fontWeight: 700, bgcolor: '#f8fafc' }}>Name (ชื่อยา / สินค้า)</TableCell>
                             <TableCell align="center" sx={{ fontWeight: 700, bgcolor: '#f8fafc' }}>จำนวน</TableCell>
+                            <TableCell sx={{ fontWeight: 700, bgcolor: '#f8fafc' }}>ผู้บันทึก</TableCell>
                             <TableCell sx={{ fontWeight: 700, bgcolor: '#f8fafc' }}>คอมเมนต์ / หมายเหตุ</TableCell>
                             <TableCell align="center" sx={{ fontWeight: 700, bgcolor: '#f8fafc' }}>สถานะ</TableCell>
                           </TableRow>
@@ -687,6 +708,9 @@ export default function App() {
                                   color="primary"
                                   sx={{ fontWeight: 700 }}
                                 />
+                              </TableCell>
+                              <TableCell sx={{ fontWeight: 600, color: log.verifiedBy ? '#0369a1' : '#94a3b8', whiteSpace: 'nowrap' }}>
+                                {log.verifiedBy || '-'}
                               </TableCell>
                               <TableCell sx={{ color: log.comment ? '#334155' : '#94a3b8' }}>
                                 {log.comment || '-'}
@@ -800,6 +824,7 @@ export default function App() {
                         <TableCell sx={{ fontWeight: 700, bgcolor: '#f8fafc' }}>Code (รหัสยา)</TableCell>
                         <TableCell sx={{ fontWeight: 700, bgcolor: '#f8fafc' }}>Name (ชื่อยา / สินค้า)</TableCell>
                         <TableCell align="center" sx={{ fontWeight: 700, bgcolor: '#f8fafc' }}>จำนวน</TableCell>
+                        <TableCell sx={{ fontWeight: 700, bgcolor: '#f8fafc' }}>ผู้บันทึก</TableCell>
                         <TableCell sx={{ fontWeight: 700, bgcolor: '#f8fafc' }}>คอมเมนต์ / หมายเหตุ</TableCell>
                         <TableCell align="center" sx={{ fontWeight: 700, bgcolor: '#f8fafc' }}>สถานะ</TableCell>
                       </TableRow>
@@ -807,7 +832,7 @@ export default function App() {
                     <TableBody>
                       {scanHistory.length === 0 ? (
                         <TableRow>
-                          <TableCell colSpan={7} align="center" sx={{ py: 6 }}>
+                          <TableCell colSpan={8} align="center" sx={{ py: 6 }}>
                             <Typography variant="body1" color="text.secondary">
                               ยังไม่มีประวัติการสแกน — เปิดแท็บ "iPad Scan Check" เพื่อเริ่มสแกน Barcode
                             </Typography>
@@ -836,6 +861,9 @@ export default function App() {
                                 sx={{ fontWeight: 700 }}
                               />
                             </TableCell>
+                            <TableCell sx={{ fontWeight: 600, color: item.verifiedBy ? '#0369a1' : '#94a3b8', whiteSpace: 'nowrap' }}>
+                              {item.verifiedBy || '-'}
+                            </TableCell>
                             <TableCell sx={{ color: item.comment ? '#334155' : '#94a3b8' }}>
                               {item.comment || '-'}
                             </TableCell>
@@ -858,6 +886,11 @@ export default function App() {
                   </Table>
                 </TableContainer>
               </Paper>
+            )}
+
+            {/* TAB 5: USER MANAGEMENT (ADMIN ONLY) */}
+            {currentTab === 'users' && isAdmin && (
+              <UserManagementView currentUser={currentUser} />
             )}
 
           </Container>

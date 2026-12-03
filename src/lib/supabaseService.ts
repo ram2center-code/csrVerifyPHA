@@ -67,6 +67,7 @@ export const fetchLastScanHistory = async (code: string): Promise<{
   lastQty?: number;
   lastSavedAt?: string;
   lastComment?: string;
+  lastVerifiedBy?: string;
 } | null> => {
   if (!isSupabaseConfigured) return null;
 
@@ -74,7 +75,7 @@ export const fetchLastScanHistory = async (code: string): Promise<{
     const clean = code.trim();
     const { data, error } = await supabase
       .from('scan_audit_logs')
-      .select('quantity, comment, saved_at, scanned_at')
+      .select('quantity, comment, saved_at, scanned_at, verified_by')
       .or(`scanned_code.eq.${clean},item_code.eq.${clean}`)
       .order('saved_at', { ascending: false })
       .limit(1);
@@ -88,6 +89,7 @@ export const fetchLastScanHistory = async (code: string): Promise<{
       lastQty: row.quantity !== null ? Number(row.quantity) : undefined,
       lastSavedAt: row.saved_at || row.scanned_at,
       lastComment: row.comment || '',
+      lastVerifiedBy: row.verified_by || '',
     };
   } catch {
     return null;
@@ -133,6 +135,7 @@ export const queryBarcodeFromSupabase = async (code: string): Promise<MasterItem
     lastScannedQty: lastScan?.lastQty,
     lastScannedAt: lastScan?.lastSavedAt,
     lastComment: lastScan?.lastComment,
+    lastVerifiedBy: lastScan?.lastVerifiedBy,
     rawExtra: row,
   };
 };
@@ -159,20 +162,30 @@ export const fetchMasterItemsFromSupabase = async (): Promise<MasterItem[]> => {
   // ดึงยอดประวัติสแกนล่าสุดของทุกรายการพร้อมกัน
   const { data: latestLogs } = await supabase
     .from('scan_audit_logs')
-    .select('scanned_code, item_code, quantity, saved_at, comment')
+    .select('scanned_code, item_code, quantity, saved_at, comment, verified_by')
     .order('saved_at', { ascending: false })
     .limit(500);
 
-  const logMap = new Map<string, { qty: number; savedAt: string; comment?: string }>();
+  const logMap = new Map<string, { qty: number; savedAt: string; comment?: string; verifiedBy?: string }>();
   if (latestLogs) {
     for (const log of latestLogs) {
       const key1 = log.scanned_code?.trim();
       const key2 = log.item_code?.trim();
       if (key1 && !logMap.has(key1)) {
-        logMap.set(key1, { qty: Number(log.quantity), savedAt: log.saved_at, comment: log.comment });
+        logMap.set(key1, {
+          qty: Number(log.quantity),
+          savedAt: log.saved_at,
+          comment: log.comment,
+          verifiedBy: log.verified_by,
+        });
       }
       if (key2 && !logMap.has(key2)) {
-        logMap.set(key2, { qty: Number(log.quantity), savedAt: log.saved_at, comment: log.comment });
+        logMap.set(key2, {
+          qty: Number(log.quantity),
+          savedAt: log.saved_at,
+          comment: log.comment,
+          verifiedBy: log.verified_by,
+        });
       }
     }
   }
@@ -195,6 +208,7 @@ export const fetchMasterItemsFromSupabase = async (): Promise<MasterItem[]> => {
       lastScannedQty: scanInfo?.qty,
       lastScannedAt: scanInfo?.savedAt,
       lastComment: scanInfo?.comment,
+      lastVerifiedBy: scanInfo?.verifiedBy,
       rawExtra: row,
     };
   });
@@ -507,9 +521,12 @@ export const updateSystemStockInSupabase = async (
 };
 
 /**
- * ค้นหาและตรวจสอบข้อมูลพนักงานจาก Supabase ด้วย Employee ID (Login)
+ * ค้นหาและตรวจสอบข้อมูลพนักงานจาก Supabase ด้วย Employee ID และ Password (Login)
  */
-export const verifyEmployeeLogin = async (employeeId: string): Promise<{
+export const verifyEmployeeLogin = async (
+  employeeId: string,
+  password: string
+): Promise<{
   success: boolean;
   user?: EmployeeUser;
   message: string;
@@ -526,6 +543,13 @@ export const verifyEmployeeLogin = async (employeeId: string): Promise<{
     return {
       success: false,
       message: 'กรุณาระบุรหัสพนักงาน',
+    };
+  }
+
+  if (!password) {
+    return {
+      success: false,
+      message: 'กรุณาระบุรหัสผ่าน',
     };
   }
 
@@ -552,7 +576,7 @@ export const verifyEmployeeLogin = async (employeeId: string): Promise<{
     if (!data || data.length === 0) {
       return {
         success: false,
-        message: `ไม่พบรหัสพนักงาน "${cleanId}" ในระบบ กรุณาตรวจสอบรหัสอีกครั้ง`,
+        message: 'รหัสพนักงานหรือรหัสผ่านไม่ถูกต้อง กรุณาตรวจสอบอีกครั้ง',
       };
     }
 
@@ -564,6 +588,21 @@ export const verifyEmployeeLogin = async (employeeId: string): Promise<{
       };
     }
 
+    if (emp.password === undefined) {
+      return {
+        success: false,
+        message:
+          'ยังไม่พบคอลัมน์ "password" ในตาราง employees — กรุณารันคำสั่ง ALTER TABLE public.employees ADD COLUMN IF NOT EXISTS password VARCHAR(255) NOT NULL DEFAULT \'1234\'; ใน Supabase SQL Editor',
+      };
+    }
+
+    if (String(emp.password ?? '') !== password) {
+      return {
+        success: false,
+        message: 'รหัสพนักงานหรือรหัสผ่านไม่ถูกต้อง กรุณาตรวจสอบอีกครั้ง',
+      };
+    }
+
     return {
       success: true,
       user: {
@@ -571,7 +610,7 @@ export const verifyEmployeeLogin = async (employeeId: string): Promise<{
         employeeId: emp.employee_id,
         fullName: emp.full_name,
         department: emp.department || '',
-        role: emp.role || 'operator',
+        role: (emp.role || 'operator').toLowerCase() === 'admin' ? 'admin' : 'operator',
         isActive: emp.is_active ?? true,
       },
       message: `เข้าสู่ระบบสำเร็จ: ยินดีต้อนรับคุณ ${emp.full_name}`,
@@ -582,5 +621,151 @@ export const verifyEmployeeLogin = async (employeeId: string): Promise<{
       success: false,
       message: `เกิดข้อผิดพลาดในการเชื่อมต่อ: ${msg}`,
     };
+  }
+};
+
+/**
+ * ดึงรายชื่อพนักงานทั้งหมดจากตาราง employees บน Supabase
+ */
+export const fetchEmployeesFromSupabase = async (): Promise<EmployeeUser[]> => {
+  if (!isSupabaseConfigured) {
+    throw new Error('ยังไม่ได้ตั้งค่าการเชื่อมต่อ Supabase ใน .env');
+  }
+
+  const { data, error } = await supabase
+    .from(EMPLOYEES_TABLE)
+    .select('*')
+    .order('created_at', { ascending: false });
+
+  if (error) {
+    throw new Error(`ไม่สามารถดึงรายชื่อพนักงานได้: ${error.message}`);
+  }
+
+  return (data || []).map((emp: any) => ({
+    id: String(emp.id),
+    employeeId: emp.employee_id || '',
+    fullName: emp.full_name || '',
+    department: emp.department || '',
+    role: (emp.role || 'operator').toLowerCase() === 'admin' ? 'admin' : 'operator',
+    isActive: emp.is_active ?? true,
+    createdAt: emp.created_at || '',
+  }));
+};
+
+/**
+ * เพิ่มพนักงานใหม่เข้าตาราง employees บน Supabase
+ */
+export const createEmployeeInSupabase = async (payload: {
+  employeeId: string;
+  password: string;
+  fullName: string;
+  department?: string;
+  role: 'admin' | 'operator';
+  isActive: boolean;
+}): Promise<EmployeeUser> => {
+  if (!isSupabaseConfigured) {
+    throw new Error('ยังไม่ได้ตั้งค่าการเชื่อมต่อ Supabase ใน .env');
+  }
+
+  const { data, error } = await supabase
+    .from(EMPLOYEES_TABLE)
+    .insert([
+      {
+        employee_id: payload.employeeId.trim(),
+        password: payload.password,
+        full_name: payload.fullName.trim(),
+        department: payload.department?.trim() || null,
+        role: payload.role,
+        is_active: payload.isActive,
+      },
+    ])
+    .select('*')
+    .single();
+
+  if (error) {
+    if (error.code === '23505' || error.message.toLowerCase().includes('duplicate')) {
+      throw new Error(`รหัสพนักงาน "${payload.employeeId.trim()}" มีอยู่ในระบบแล้ว`);
+    }
+    throw new Error(`เพิ่มพนักงานไม่สำเร็จ: ${error.message}`);
+  }
+
+  return {
+    id: String(data.id),
+    employeeId: data.employee_id,
+    fullName: data.full_name,
+    department: data.department || '',
+    role: data.role === 'admin' ? 'admin' : 'operator',
+    isActive: data.is_active ?? true,
+    createdAt: data.created_at || '',
+  };
+};
+
+/**
+ * แก้ไขข้อมูลพนักงานในตาราง employees บน Supabase
+ */
+export const updateEmployeeInSupabase = async (
+  id: string,
+  payload: {
+    employeeId: string;
+    password?: string;
+    fullName: string;
+    department?: string;
+    role: 'admin' | 'operator';
+    isActive: boolean;
+  }
+): Promise<EmployeeUser> => {
+  if (!isSupabaseConfigured) {
+    throw new Error('ยังไม่ได้ตั้งค่าการเชื่อมต่อ Supabase ใน .env');
+  }
+
+  const updateBody: Record<string, any> = {
+    employee_id: payload.employeeId.trim(),
+    full_name: payload.fullName.trim(),
+    department: payload.department?.trim() || null,
+    role: payload.role,
+    is_active: payload.isActive,
+  };
+
+  if (payload.password && payload.password.trim() !== '') {
+    updateBody.password = payload.password;
+  }
+
+  const { data, error } = await supabase
+    .from(EMPLOYEES_TABLE)
+    .update(updateBody)
+    .eq('id', id)
+    .select('*')
+    .single();
+
+  if (error) {
+    if (error.code === '23505' || error.message.toLowerCase().includes('duplicate')) {
+      throw new Error(`รหัสพนักงาน "${payload.employeeId.trim()}" ซ้ำกับพนักงานคนอื่นในระบบ`);
+    }
+    throw new Error(`อัปเดตข้อมูลพนักงานไม่สำเร็จ: ${error.message}`);
+  }
+
+  return {
+    id: String(data.id),
+    employeeId: data.employee_id,
+    fullName: data.full_name,
+    department: data.department || '',
+    role: data.role === 'admin' ? 'admin' : 'operator',
+    isActive: data.is_active ?? true,
+    createdAt: data.created_at || '',
+  };
+};
+
+/**
+ * ลบพนักงานออกจากตาราง employees บน Supabase
+ */
+export const deleteEmployeeInSupabase = async (id: string): Promise<void> => {
+  if (!isSupabaseConfigured) {
+    throw new Error('ยังไม่ได้ตั้งค่าการเชื่อมต่อ Supabase ใน .env');
+  }
+
+  const { error } = await supabase.from(EMPLOYEES_TABLE).delete().eq('id', id);
+
+  if (error) {
+    throw new Error(`ลบพนักงานไม่สำเร็จ: ${error.message}`);
   }
 };

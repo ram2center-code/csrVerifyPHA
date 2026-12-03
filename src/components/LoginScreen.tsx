@@ -9,17 +9,19 @@ import {
   Alert,
   CircularProgress,
   InputAdornment,
+  IconButton,
   Avatar,
-  Paper,
   Stack,
   alpha,
-  Chip,
 } from '@mui/material';
 import BadgeRoundedIcon from '@mui/icons-material/BadgeRounded';
 import LoginRoundedIcon from '@mui/icons-material/LoginRounded';
 import MedicationRoundedIcon from '@mui/icons-material/MedicationRounded';
 import QrCodeScannerRoundedIcon from '@mui/icons-material/QrCodeScannerRounded';
 import LockOutlinedIcon from '@mui/icons-material/LockOutlined';
+import KeyRoundedIcon from '@mui/icons-material/KeyRounded';
+import VisibilityRoundedIcon from '@mui/icons-material/VisibilityRounded';
+import VisibilityOffRoundedIcon from '@mui/icons-material/VisibilityOffRounded';
 
 import type { EmployeeUser } from '../types';
 import { verifyEmployeeLogin } from '../lib/supabaseService';
@@ -30,9 +32,12 @@ interface LoginScreenProps {
 
 export const LoginScreen: React.FC<LoginScreenProps> = ({ onLoginSuccess }) => {
   const [employeeId, setEmployeeId] = useState('');
+  const [password, setPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
+  const passwordInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
     // โฟกัสช่องกรอกรหัสพนักงานอัตโนมัติ เพื่อให้ยิงบาร์โค้ดบัตรพนักงานหรือพิมพ์ได้ทันที
@@ -44,6 +49,13 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onLoginSuccess }) => {
     const cleanId = employeeId.trim();
     if (!cleanId) {
       setErrorMsg('กรุณากรอกหรือยิงสแกนรหัสพนักงาน');
+      inputRef.current?.focus();
+      return;
+    }
+
+    if (!password) {
+      setErrorMsg('กรุณากรอกรหัสผ่าน');
+      passwordInputRef.current?.focus();
       return;
     }
 
@@ -51,13 +63,13 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onLoginSuccess }) => {
     setErrorMsg(null);
 
     try {
-      const res = await verifyEmployeeLogin(cleanId);
+      const res = await verifyEmployeeLogin(cleanId, password);
       if (res.success && res.user) {
         onLoginSuccess(res.user);
       } else {
         setErrorMsg(res.message);
-        inputRef.current?.focus();
-        inputRef.current?.select();
+        setPassword('');
+        passwordInputRef.current?.focus();
       }
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : String(err);
@@ -75,7 +87,8 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onLoginSuccess }) => {
         alignItems: 'center',
         justifyContent: 'center',
         p: { xs: 2, sm: 3 },
-        background: 'radial-gradient(at 0% 0%, rgba(2, 132, 199, 0.12) 0px, transparent 50%), radial-gradient(at 100% 100%, rgba(13, 148, 136, 0.12) 0px, transparent 50%), #f8fafc',
+        background:
+          'radial-gradient(at 0% 0%, rgba(2, 132, 199, 0.12) 0px, transparent 50%), radial-gradient(at 100% 100%, rgba(13, 148, 136, 0.12) 0px, transparent 50%), #f8fafc',
       }}
     >
       <Card
@@ -149,7 +162,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onLoginSuccess }) => {
               เข้าสู่ระบบด้วยรหัสพนักงาน
             </Typography>
             <Typography variant="body2" color="text.secondary" sx={{ mt: 0.5 }}>
-              กรุณากรอกหรือยิงสแกนบาร์โค้ดบัตรประจำตัว เพื่อบันทึกผู้ปฏิบัติงาน
+              กรุณากรอกรหัสพนักงานและรหัสผ่าน เพื่อเข้าใช้งานระบบ
             </Typography>
           </Box>
 
@@ -160,18 +173,25 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onLoginSuccess }) => {
           )}
 
           <form onSubmit={handleLogin}>
-            <Stack spacing={2.5}>
+            <Stack spacing={2.2}>
               <Box>
-                <Typography variant="body2" sx={{ fontWeight: 700, mb: 1, color: '#334155' }}>
+                <Typography variant="body2" sx={{ fontWeight: 700, mb: 0.8, color: '#334155' }}>
                   รหัสพนักงาน (Employee ID)
                 </Typography>
                 <TextField
                   fullWidth
                   inputRef={inputRef}
-                  placeholder="เช่น EMP001, EMP002 หรือ ADMIN"
+                  placeholder="กรอกหรือยิงสแกนรหัสพนักงาน"
                   value={employeeId}
                   onChange={(e) => setEmployeeId(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' && !password) {
+                      e.preventDefault();
+                      passwordInputRef.current?.focus();
+                    }
+                  }}
                   disabled={loading}
+                  autoComplete="username"
                   slotProps={{
                     input: {
                       startAdornment: (
@@ -186,8 +206,52 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onLoginSuccess }) => {
                       ),
                       sx: {
                         borderRadius: 2.5,
-                        height: 52,
-                        fontSize: '1.05rem',
+                        height: 50,
+                        fontSize: '1rem',
+                        fontWeight: 700,
+                        bgcolor: '#f8fafc',
+                      },
+                    },
+                  }}
+                />
+              </Box>
+
+              <Box>
+                <Typography variant="body2" sx={{ fontWeight: 700, mb: 0.8, color: '#334155' }}>
+                  รหัสผ่าน (Password)
+                </Typography>
+                <TextField
+                  fullWidth
+                  inputRef={passwordInputRef}
+                  type={showPassword ? 'text' : 'password'}
+                  placeholder="กรอกรหัสผ่าน"
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  disabled={loading}
+                  autoComplete="current-password"
+                  slotProps={{
+                    input: {
+                      startAdornment: (
+                        <InputAdornment position="start">
+                          <KeyRoundedIcon sx={{ color: 'primary.main', fontSize: 22 }} />
+                        </InputAdornment>
+                      ),
+                      endAdornment: (
+                        <InputAdornment position="end">
+                          <IconButton
+                            edge="end"
+                            onClick={() => setShowPassword((prev) => !prev)}
+                            aria-label="toggle password visibility"
+                            size="small"
+                          >
+                            {showPassword ? <VisibilityOffRoundedIcon /> : <VisibilityRoundedIcon />}
+                          </IconButton>
+                        </InputAdornment>
+                      ),
+                      sx: {
+                        borderRadius: 2.5,
+                        height: 50,
+                        fontSize: '1rem',
                         fontWeight: 700,
                         bgcolor: '#f8fafc',
                       },
@@ -201,10 +265,11 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onLoginSuccess }) => {
                 fullWidth
                 variant="contained"
                 size="large"
-                disabled={loading || !employeeId.trim()}
+                disabled={loading || !employeeId.trim() || !password}
                 startIcon={loading ? <CircularProgress size={20} color="inherit" /> : <LoginRoundedIcon />}
                 sx={{
                   py: 1.5,
+                  mt: 0.5,
                   borderRadius: 2.5,
                   fontWeight: 800,
                   fontSize: '1rem',
@@ -216,42 +281,6 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onLoginSuccess }) => {
               </Button>
             </Stack>
           </form>
-
-          {/* Demo Hint Helper */}
-          <Paper
-            elevation={0}
-            sx={{
-              p: 2,
-              mt: 3,
-              borderRadius: 2.5,
-              bgcolor: '#f1f5f9',
-              border: '1px dashed #cbd5e1',
-            }}
-          >
-            <Typography variant="caption" sx={{ fontWeight: 800, color: '#475569', display: 'block', mb: 0.8 }}>
-              💡 รหัสพนักงานสำหรับทดสอบในระบบ:
-            </Typography>
-            <Box sx={{ display: 'flex', gap: 1, flexWrap: 'wrap' }}>
-              {['EMP001', 'EMP002', 'ADMIN'].map((code) => (
-                <Chip
-                  key={code}
-                  label={code}
-                  size="small"
-                  onClick={() => setEmployeeId(code)}
-                  sx={{
-                    fontWeight: 700,
-                    cursor: 'pointer',
-                    bgcolor: '#ffffff',
-                    border: '1px solid #cbd5e1',
-                    '&:hover': { bgcolor: alpha('#0284c7', 0.1) },
-                  }}
-                />
-              ))}
-            </Box>
-            <Typography variant="caption" sx={{ color: '#64748b', display: 'block', mt: 1, fontSize: '0.72rem' }}>
-              คลิกเพื่อเติมรหัสอัตโนมัติ หรือตรวจสอบในตาราง <code>employees</code> บน Supabase
-            </Typography>
-          </Paper>
         </CardContent>
       </Card>
     </Box>
