@@ -108,6 +108,7 @@ export const MasterDataView: React.FC<MasterDataViewProps> = ({
     packageUnit: '',
     standardPack: '',
     expiryDate: '',
+    location: '',
   });
   const [savingMasterEdit, setSavingMasterEdit] = useState(false);
   const [editMasterError, setEditMasterError] = useState<string | null>(null);
@@ -291,7 +292,8 @@ export const MasterDataView: React.FC<MasterDataViewProps> = ({
         (record.barcode || '').toLowerCase().includes(q) ||
         record.item_name.toLowerCase().includes(q) ||
         (record.medicine_type && record.medicine_type.toLowerCase().includes(q)) ||
-        (record.unit_name && record.unit_name.toLowerCase().includes(q))
+        (record.unit_name && record.unit_name.toLowerCase().includes(q)) ||
+        (record.location && record.location.toLowerCase().includes(q))
     );
   }, [previewData, previewSearch]);
 
@@ -372,6 +374,7 @@ export const MasterDataView: React.FC<MasterDataViewProps> = ({
       packageUnit: item.packageUnit || '',
       standardPack: item.standardPack || '',
       expiryDate: item.expiryDate || '',
+      location: item.location || '',
     });
     setEditMasterError(null);
   };
@@ -389,6 +392,7 @@ export const MasterDataView: React.FC<MasterDataViewProps> = ({
         packageUnit: editMasterForm.packageUnit,
         standardPack: editMasterForm.standardPack,
         expiryDate: editMasterForm.expiryDate,
+        location: editMasterForm.location,
       });
       setCloudSuccessMsg(
         `อัปเดตข้อมูลรหัส ${editingMasterItem.itemCode} เรียบร้อยแล้ว (${editMasterForm.barcode.trim() ? `Barcode: ${editMasterForm.barcode.trim()}` : 'Barcode: ปล่อยว่าง'})`
@@ -484,7 +488,8 @@ export const MasterDataView: React.FC<MasterDataViewProps> = ({
         item.itemCode.toLowerCase().includes(q) ||
         item.itemName.toLowerCase().includes(q) ||
         (item.medicineType && item.medicineType.toLowerCase().includes(q)) ||
-        (item.unitName && item.unitName.toLowerCase().includes(q))
+        (item.unitName && item.unitName.toLowerCase().includes(q)) ||
+        (item.location && item.location.toLowerCase().includes(q))
       );
     });
   }, [masterItems, trimmedSearch, searchField, medicineTypeFilter, unitFilter]);
@@ -1007,7 +1012,6 @@ export const MasterDataView: React.FC<MasterDataViewProps> = ({
                   <TableCell sx={{ fontWeight: 700, bgcolor: '#f8fafc' }}>Name (ชื่อยา / เวชภัณฑ์)</TableCell>
                   <TableCell sx={{ fontWeight: 700, bgcolor: '#f8fafc' }}>Package / Standard</TableCell>
                   <TableCell sx={{ fontWeight: 700, bgcolor: '#f8fafc' }}>Unit (หน่วย)</TableCell>
-                  <TableCell align="center" sx={{ fontWeight: 700, bgcolor: '#f8fafc' }}>สถานะ Cloud</TableCell>
                   {isAdmin && (
                     <TableCell align="center" sx={{ fontWeight: 700, bgcolor: '#f8fafc' }}>
                       แก้ไข
@@ -1018,7 +1022,7 @@ export const MasterDataView: React.FC<MasterDataViewProps> = ({
               <TableBody>
                 {visibleItems.length === 0 ? (
                   <TableRow>
-                    <TableCell colSpan={isAdmin ? 8 : 7} align="center" sx={{ py: 6 }}>
+                    <TableCell colSpan={isAdmin ? 7 : 6} align="center" sx={{ py: 6 }}>
                       <Typography variant="body1" color="text.secondary">
                         {masterItems.length === 0
                           ? isAdmin
@@ -1053,7 +1057,7 @@ export const MasterDataView: React.FC<MasterDataViewProps> = ({
                         {row.itemName}
                       </TableCell>
                       <TableCell sx={{ color: '#475569', fontSize: '0.82rem', whiteSpace: 'nowrap' }}>
-                        {row.standardPack || row.packageUnit ? (
+                        {row.standardPack || row.packageUnit || row.location ? (
                           <Box>
                             {row.standardPack && (
                               <Typography variant="body2" sx={{ fontWeight: 700, fontSize: '0.82rem', color: '#0f172a' }}>
@@ -1061,8 +1065,13 @@ export const MasterDataView: React.FC<MasterDataViewProps> = ({
                               </Typography>
                             )}
                             {row.packageUnit && (
-                              <Typography variant="caption" sx={{ color: '#64748b' }}>
+                              <Typography variant="caption" sx={{ color: '#64748b', display: 'block' }}>
                                 Package: {row.packageUnit}
+                              </Typography>
+                            )}
+                            {row.location && (
+                              <Typography variant="caption" sx={{ color: '#0f766e', fontWeight: 700, display: 'block' }}>
+                                Location: {row.location}
                               </Typography>
                             )}
                           </Box>
@@ -1076,18 +1085,6 @@ export const MasterDataView: React.FC<MasterDataViewProps> = ({
                           size="small"
                           variant="outlined"
                           sx={{ borderColor: '#cbd5e1', fontWeight: 600 }}
-                        />
-                      </TableCell>
-                      <TableCell align="center">
-                        <Chip
-                          label="SUPABASE"
-                          size="small"
-                          sx={{
-                            fontWeight: 700,
-                            fontSize: '0.72rem',
-                            bgcolor: alpha('#10b981', 0.12),
-                            color: '#059669',
-                          }}
                         />
                       </TableCell>
                       {isAdmin && (
@@ -1352,13 +1349,14 @@ export const MasterDataView: React.FC<MasterDataViewProps> = ({
                           <TableCell>Package / Standard</TableCell>
                           <TableCell>Unit</TableCell>
                           <TableCell>MEDICINE TYPE</TableCell>
+                          <TableCell>Location</TableCell>
                           <TableCell>Exp</TableCell>
                         </TableRow>
                       </TableHead>
                       <TableBody>
                         {visiblePreviewRows.length === 0 ? (
                           <TableRow>
-                            <TableCell colSpan={8} align="center" sx={{ py: 4, color: 'text.secondary' }}>
+                            <TableCell colSpan={9} align="center" sx={{ py: 4, color: 'text.secondary' }}>
                               ไม่พบรายการที่ตรงกับคำค้นหา "{previewSearch}"
                             </TableCell>
                           </TableRow>
@@ -1473,6 +1471,9 @@ export const MasterDataView: React.FC<MasterDataViewProps> = ({
                               </TableCell>
                               <TableCell sx={{ whiteSpace: 'nowrap' }}>{record.unit_name || '-'}</TableCell>
                               <TableCell sx={{ whiteSpace: 'nowrap' }}>{record.medicine_type || '-'}</TableCell>
+                              <TableCell sx={{ whiteSpace: 'nowrap', color: '#0f766e', fontWeight: record.location ? 700 : 400 }}>
+                                {record.location || '-'}
+                              </TableCell>
                               <TableCell sx={{ fontFamily: 'monospace', fontSize: '0.78rem', color: '#64748b', whiteSpace: 'nowrap' }}>
                                 {record.expiry_date || '-'}
                               </TableCell>
@@ -1830,13 +1831,22 @@ export const MasterDataView: React.FC<MasterDataViewProps> = ({
                 />
               </Box>
 
-              <TextField
-                fullWidth
-                size="small"
-                label="Exp (วันหมดอายุ)"
-                value={editMasterForm.expiryDate}
-                onChange={(e) => setEditMasterForm((prev) => ({ ...prev, expiryDate: e.target.value }))}
-              />
+              <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', sm: '1fr 1fr' }, gap: 1.5 }}>
+                <TextField
+                  fullWidth
+                  size="small"
+                  label="Location (สถานที่จัดเก็บ / ชั้นวาง)"
+                  value={editMasterForm.location}
+                  onChange={(e) => setEditMasterForm((prev) => ({ ...prev, location: e.target.value }))}
+                />
+                <TextField
+                  fullWidth
+                  size="small"
+                  label="Exp (วันหมดอายุ)"
+                  value={editMasterForm.expiryDate}
+                  onChange={(e) => setEditMasterForm((prev) => ({ ...prev, expiryDate: e.target.value }))}
+                />
+              </Box>
             </DialogContent>
 
             <DialogActions sx={{ px: 3, py: 2, borderTop: '1px solid #e2e8f0' }}>

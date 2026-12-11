@@ -53,10 +53,12 @@ import {
   createEmployeeInSupabase,
   updateEmployeeInSupabase,
   deleteEmployeeInSupabase,
+  SUPABASE_HISTORY_PERMISSION_LOG_SQL,
 } from '../lib/supabaseService';
 
 interface UserManagementViewProps {
   currentUser: EmployeeUser | null;
+  onCurrentUserUpdated?: (updatedUser: EmployeeUser) => void;
 }
 
 interface EmployeeFormState {
@@ -65,6 +67,7 @@ interface EmployeeFormState {
   fullName: string;
   department: string;
   role: 'admin' | 'operator';
+  canClearHistory: boolean;
   isActive: boolean;
 }
 
@@ -74,16 +77,21 @@ const emptyForm: EmployeeFormState = {
   fullName: '',
   department: '',
   role: 'operator',
+  canClearHistory: false,
   isActive: true,
 };
 
-export const UserManagementView: React.FC<UserManagementViewProps> = ({ currentUser }) => {
+export const UserManagementView: React.FC<UserManagementViewProps> = ({
+  currentUser,
+  onCurrentUserUpdated,
+}) => {
   const [employees, setEmployees] = useState<EmployeeUser[]>([]);
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
   const [searchFilter, setSearchFilter] = useState('');
   const [roleFilter, setRoleFilter] = useState<'all' | 'admin' | 'operator' | 'inactive'>('all');
-  const [feedback, setFeedback] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
+  const [feedback, setFeedback] = useState<{ type: 'success' | 'error'; message: string; showSql?: boolean } | null>(null);
+  const [copiedSql, setCopiedSql] = useState(false);
 
   // Add/Edit Dialog State
   const [dialogOpen, setDialogOpen] = useState(false);
@@ -125,12 +133,14 @@ export const UserManagementView: React.FC<UserManagementViewProps> = ({ currentU
 
   const openEditDialog = (emp: EmployeeUser) => {
     setEditingUser(emp);
+    const isEmpAdmin = emp.role === 'admin';
     setForm({
       employeeId: emp.employeeId,
       password: '',
       fullName: emp.fullName,
       department: emp.department || '',
-      role: emp.role === 'admin' ? 'admin' : 'operator',
+      role: isEmpAdmin ? 'admin' : 'operator',
+      canClearHistory: emp.canClearHistory !== undefined ? emp.canClearHistory : isEmpAdmin,
       isActive: emp.isActive !== false,
     });
     setShowFormPassword(false);
@@ -170,7 +180,10 @@ export const UserManagementView: React.FC<UserManagementViewProps> = ({ currentU
 
     try {
       if (editingUser) {
-        await updateEmployeeInSupabase(editingUser.id, form);
+        const updated = await updateEmployeeInSupabase(editingUser.id, form);
+        if (isSelf(editingUser) && onCurrentUserUpdated) {
+          onCurrentUserUpdated(updated);
+        }
         setFeedback({
           type: 'success',
           message: `อัปเดตข้อมูลพนักงาน "${form.fullName.trim()}" (${form.employeeId.trim()}) เรียบร้อยแล้ว`,
@@ -204,11 +217,14 @@ export const UserManagementView: React.FC<UserManagementViewProps> = ({ currentU
     setFeedback(null);
     try {
       const nextActive = emp.isActive === false;
+      const empRole = emp.role === 'admin' ? 'admin' : 'operator';
+      const empCanClear = emp.canClearHistory !== undefined ? emp.canClearHistory : empRole === 'admin';
       await updateEmployeeInSupabase(emp.id, {
         employeeId: emp.employeeId,
         fullName: emp.fullName,
         department: emp.department || '',
-        role: emp.role === 'admin' ? 'admin' : 'operator',
+        role: empRole,
+        canClearHistory: empCanClear,
         isActive: nextActive,
       });
       setEmployees((prev) =>
@@ -220,7 +236,37 @@ export const UserManagementView: React.FC<UserManagementViewProps> = ({ currentU
       });
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : String(err);
-      setFeedback({ type: 'error', message: msg });
+      setFeedback({ type: 'error', message: msg, showSql: msg.includes('can_clear_history') });
+    }
+  };
+
+  const handleToggleCanClearHistory = async (emp: EmployeeUser) => {
+    setFeedback(null);
+    try {
+      const empRole = emp.role === 'admin' ? 'admin' : 'operator';
+      const currentVal = emp.canClearHistory !== undefined ? emp.canClearHistory : empRole === 'admin';
+      const nextVal = !currentVal;
+      const updated = await updateEmployeeInSupabase(emp.id, {
+        employeeId: emp.employeeId,
+        fullName: emp.fullName,
+        department: emp.department || '',
+        role: empRole,
+        canClearHistory: nextVal,
+        isActive: emp.isActive !== false,
+      });
+      setEmployees((prev) =>
+        prev.map((item) => (item.id === emp.id ? { ...item, canClearHistory: nextVal } : item))
+      );
+      if (isSelf(emp) && onCurrentUserUpdated) {
+        onCurrentUserUpdated(updated);
+      }
+      setFeedback({
+        type: 'success',
+        message: `${nextVal ? 'อนุญาต' : 'ยกเลิก'}สิทธิ์ล้างประวัติการสแกน (Scan History) สำหรับ ${emp.employeeId} (${emp.fullName}) เรียบร้อยแล้ว`,
+      });
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : String(err);
+      setFeedback({ type: 'error', message: msg, showSql: msg.includes('can_clear_history') });
     }
   };
 
@@ -349,7 +395,39 @@ export const UserManagementView: React.FC<UserManagementViewProps> = ({ currentU
               onClose={() => setFeedback(null)}
               sx={{ mt: 2.5, borderRadius: 2.5, fontWeight: 600 }}
             >
-              {feedback.message}
+              <Typography variant="body2" sx={{ fontWeight: 700 }}>
+                {feedback.message}
+              </Typography>
+              {feedback.showSql && (
+                <Box sx={{ mt: 1.5 }}>
+                  <Box
+                    component="pre"
+                    sx={{
+                      p: 1.5,
+                      bgcolor: '#0f172a',
+                      color: '#e2e8f0',
+                      borderRadius: 2,
+                      fontSize: '0.76rem',
+                      overflowX: 'auto',
+                      m: 0,
+                    }}
+                  >
+                    {SUPABASE_HISTORY_PERMISSION_LOG_SQL}
+                  </Box>
+                  <Button
+                    size="small"
+                    variant="contained"
+                    onClick={() => {
+                      navigator.clipboard?.writeText(SUPABASE_HISTORY_PERMISSION_LOG_SQL);
+                      setCopiedSql(true);
+                      setTimeout(() => setCopiedSql(false), 2500);
+                    }}
+                    sx={{ mt: 1, borderRadius: 2, fontWeight: 700 }}
+                  >
+                    {copiedSql ? 'คัดลอก SQL แล้ว!' : 'คัดลอกคำสั่ง SQL เพื่อรันใน Supabase SQL Editor'}
+                  </Button>
+                </Box>
+              )}
             </Alert>
           )}
         </CardContent>
@@ -534,6 +612,7 @@ export const UserManagementView: React.FC<UserManagementViewProps> = ({ currentU
                 <TableCell sx={{ fontWeight: 700, bgcolor: '#f8fafc' }}>ชื่อ-นามสกุล</TableCell>
                 <TableCell sx={{ fontWeight: 700, bgcolor: '#f8fafc' }}>แผนก / หน่วยงาน</TableCell>
                 <TableCell align="center" sx={{ fontWeight: 700, bgcolor: '#f8fafc' }}>สิทธิ์การใช้งาน</TableCell>
+                <TableCell align="center" sx={{ fontWeight: 700, bgcolor: '#f8fafc' }}>สิทธิ์ล้าง History</TableCell>
                 <TableCell align="center" sx={{ fontWeight: 700, bgcolor: '#f8fafc' }}>สถานะ</TableCell>
                 <TableCell align="center" sx={{ fontWeight: 700, bgcolor: '#f8fafc' }}>จัดการ</TableCell>
               </TableRow>
@@ -541,7 +620,7 @@ export const UserManagementView: React.FC<UserManagementViewProps> = ({ currentU
             <TableBody>
               {loading ? (
                 <TableRow>
-                  <TableCell colSpan={6} align="center" sx={{ py: 6 }}>
+                  <TableCell colSpan={7} align="center" sx={{ py: 6 }}>
                     <CircularProgress size={30} />
                     <Typography variant="body2" color="text.secondary" sx={{ mt: 1 }}>
                       กำลังโหลดรายชื่อพนักงานจาก Supabase...
@@ -550,7 +629,7 @@ export const UserManagementView: React.FC<UserManagementViewProps> = ({ currentU
                 </TableRow>
               ) : filteredEmployees.length === 0 ? (
                 <TableRow>
-                  <TableCell colSpan={6} align="center" sx={{ py: 6 }}>
+                  <TableCell colSpan={7} align="center" sx={{ py: 6 }}>
                     <Typography variant="body1" color="text.secondary">
                       ไม่พบรายชื่อพนักงานที่ตรงกับเงื่อนไข
                     </Typography>
@@ -561,6 +640,8 @@ export const UserManagementView: React.FC<UserManagementViewProps> = ({ currentU
                   const self = isSelf(emp);
                   const isActive = emp.isActive !== false;
                   const isAdmin = emp.role === 'admin';
+                  const canClearHistory =
+                    emp.canClearHistory !== undefined ? emp.canClearHistory : isAdmin;
                   return (
                     <TableRow key={emp.id} hover>
                       <TableCell sx={{ fontFamily: 'monospace', fontWeight: 800, color: 'primary.main' }}>
@@ -606,6 +687,31 @@ export const UserManagementView: React.FC<UserManagementViewProps> = ({ currentU
                           variant={isAdmin ? 'filled' : 'outlined'}
                           sx={{ fontWeight: 700 }}
                         />
+                      </TableCell>
+                      <TableCell align="center" sx={{ whiteSpace: 'nowrap' }}>
+                        <Tooltip
+                          title={
+                            canClearHistory
+                              ? 'อนุญาตให้ล้างประวัติการสแกน (คลิกเพื่อปิดสิทธิ์)'
+                              : 'ไม่อนุญาตให้ล้างประวัติการสแกน (คลิกเพื่อเปิดสิทธิ์)'
+                          }
+                        >
+                          <Box sx={{ display: 'inline-flex', alignItems: 'center', gap: 0.5 }}>
+                            <Switch
+                              size="small"
+                              color="warning"
+                              checked={canClearHistory}
+                              onChange={() => handleToggleCanClearHistory(emp)}
+                            />
+                            <Chip
+                              label={canClearHistory ? 'อนุญาต' : 'ไม่อนุญาต'}
+                              size="small"
+                              color={canClearHistory ? 'warning' : 'default'}
+                              variant={canClearHistory ? 'filled' : 'outlined'}
+                              sx={{ fontWeight: 700, fontSize: '0.72rem', height: 22 }}
+                            />
+                          </Box>
+                        </Tooltip>
                       </TableCell>
                       <TableCell align="center">
                         <Tooltip title={self ? 'บัญชีปัจจุบัน' : isActive ? 'คลิกเพื่อระงับการใช้งาน' : 'คลิกเพื่อเปิดใช้งาน'}>
@@ -743,15 +849,57 @@ export const UserManagementView: React.FC<UserManagementViewProps> = ({ currentU
               <Select
                 value={form.role}
                 label="สิทธิ์การใช้งาน (Role)"
-                onChange={(e) =>
-                  setForm((prev) => ({ ...prev, role: e.target.value as 'admin' | 'operator' }))
-                }
+                onChange={(e) => {
+                  const nextRole = e.target.value as 'admin' | 'operator';
+                  setForm((prev) => ({
+                    ...prev,
+                    role: nextRole,
+                    // หากกำลังเพิ่มพนักงานใหม่ ให้ตั้งค่าเริ่มต้นสิทธิ์ล้าง History ตาม Role (ปรับเองได้)
+                    canClearHistory: !editingUser ? nextRole === 'admin' : prev.canClearHistory,
+                  }));
+                }}
                 disabled={saving}
               >
                 <MenuItem value="operator">พนักงานทั่วไป (User / Operator)</MenuItem>
                 <MenuItem value="admin">ผู้ดูแลระบบ (Admin)</MenuItem>
               </Select>
             </FormControl>
+
+            <Box
+              sx={{
+                p: 1.5,
+                borderRadius: 2,
+                bgcolor: form.canClearHistory ? alpha('#f59e0b', 0.08) : '#f8fafc',
+                border: '1px solid',
+                borderColor: form.canClearHistory ? alpha('#f59e0b', 0.4) : '#e2e8f0',
+              }}
+            >
+              <FormControlLabel
+                control={
+                  <Switch
+                    checked={form.canClearHistory}
+                    onChange={(e) =>
+                      setForm((prev) => ({ ...prev, canClearHistory: e.target.checked }))
+                    }
+                    disabled={saving}
+                    color="warning"
+                  />
+                }
+                label={
+                  <Box>
+                    <Typography variant="body2" sx={{ fontWeight: 700 }}>
+                      สิทธิ์ล้างประวัติการสแกน (Clear History)
+                    </Typography>
+                    <Typography variant="caption" color="text.secondary" sx={{ display: 'block' }}>
+                      {form.canClearHistory
+                        ? 'อนุญาตให้กดปุ่มล้างประวัติการสแกนได้ (ระบบจะเก็บ Log ทุกครั้ง)'
+                        : 'ไม่อนุญาตให้ล้างประวัติการสแกน (ดูและ Export ได้เท่านั้น)'}
+                    </Typography>
+                  </Box>
+                }
+                sx={{ m: 0, alignItems: 'flex-start' }}
+              />
+            </Box>
 
             <FormControlLabel
               control={

@@ -10,13 +10,11 @@ import {
   CircularProgress,
   InputAdornment,
   IconButton,
-  Avatar,
   Stack,
   alpha,
 } from '@mui/material';
 import BadgeRoundedIcon from '@mui/icons-material/BadgeRounded';
 import LoginRoundedIcon from '@mui/icons-material/LoginRounded';
-import MedicationRoundedIcon from '@mui/icons-material/MedicationRounded';
 import QrCodeScannerRoundedIcon from '@mui/icons-material/QrCodeScannerRounded';
 import LockOutlinedIcon from '@mui/icons-material/LockOutlined';
 import KeyRoundedIcon from '@mui/icons-material/KeyRounded';
@@ -114,26 +112,39 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onLoginSuccess }) => {
             display: 'flex',
             flexDirection: 'column',
             alignItems: 'center',
-            gap: 1.2,
+            gap: 1.5,
           }}
         >
-          <Avatar
+          <Box
             sx={{
-              width: 56,
-              height: 56,
-              bgcolor: 'rgba(255, 255, 255, 0.2)',
-              backdropFilter: 'blur(8px)',
-              boxShadow: '0 8px 20px rgba(0,0,0,0.15)',
+              bgcolor: '#ffffff',
+              px: 2.5,
+              py: 1.25,
+              borderRadius: 3,
+              boxShadow: '0 8px 20px rgba(0, 0, 0, 0.14)',
+              display: 'inline-flex',
+              alignItems: 'center',
+              justifyContent: 'center',
             }}
           >
-            <MedicationRoundedIcon sx={{ fontSize: 32, color: '#ffffff' }} />
-          </Avatar>
+            <Box
+              component="img"
+              src="/ram2-logo.png"
+              alt="RAM2 Hospital Logo"
+              sx={{
+                height: 48,
+                maxWidth: 210,
+                objectFit: 'contain',
+                display: 'block',
+              }}
+            />
+          </Box>
           <Box>
-            <Typography variant="h5" sx={{ fontWeight: 800, letterSpacing: '-0.02em', color: '#ffffff' }}>
-              Hospital Barcode Verify
-            </Typography>
-            <Typography variant="body2" sx={{ color: 'rgba(255, 255, 255, 0.85)', fontWeight: 500, mt: 0.3 }}>
+            <Typography variant="subtitle1" sx={{ fontWeight: 800, letterSpacing: '-0.01em', color: '#ffffff' }}>
               ระบบตรวจสอบยาและกระทบยอดเวชภัณฑ์
+            </Typography>
+            <Typography variant="caption" sx={{ color: 'rgba(255, 255, 255, 0.85)', fontWeight: 500, display: 'block', mt: 0.2 }}>
+              Medicine & Supply Barcode Verification
             </Typography>
           </Box>
         </Box>

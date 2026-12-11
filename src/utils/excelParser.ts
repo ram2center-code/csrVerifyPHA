@@ -4,6 +4,7 @@ import type {
   SystemStockImportItem,
   ScanVerificationResult,
   ImportIssueRow,
+  HistoryClearAuditLog,
 } from '../types';
 
 const EXCEL_ERROR_VALUES = new Set([
@@ -206,8 +207,9 @@ export const parseExcelFileWithReport = async (file: File): Promise<ParsedExcelR
             lowerKeyMap['หน่วยนับ']
           );
 
-          // 6. Package (เช่น BOX, PFP, CAN, BOT)
+          // 6. Package / Package Unit (เช่น BOX, PFP, CAN, BOT, PAIR, ม้วน)
           const packageUnit = cleanExcelValue(
+            lowerKeyMap['packageunit'] ||
             lowerKeyMap['package'] ||
             lowerKeyMap['pack'] ||
             lowerKeyMap['บรรจุภัณฑ์']
@@ -340,37 +342,43 @@ export const exportTemplateExcel = () => {
   // สร้าง Template ให้ตรงกับรูปแบบไฟล์รายการยาและเวชภัณฑ์ล่าสุด
   const sampleData = [
     {
+      'รูปภาพ': '',
       'Code': 'B0102170',
       'Name': '# 100 mg BIO-QUInone Q10 CAPSULE (UBIDECARENONE (COENZYME Q10))',
-      'Package': 'BOX',
+      'Package Unit': 'BOX',
       'Standard': '90 CAP / BOX',
       'Unit': 'CAP',
-      'Barcode': '',
-      'MEDICINE TYPE': 'ยาเม็ด/แคปซูล',
+      'BARCODE': '',
+      'Medicine Type': 'ยาเม็ด/แคปซูล',
       'Item Type': '33',
       'Exp': '99991231',
+      'Location': '',
     },
     {
+      'รูปภาพ': '',
       'Code': 'L0101249',
       'Name': '(วันซ์ ไดอะไลซ์) once DIALYZE 400g',
-      'Package': 'CAN',
+      'Package Unit': 'CAN',
       'Standard': '1 CAN / CAN',
       'Unit': 'CAN',
-      'Barcode': '8852629000334',
-      'MEDICINE TYPE': 'นมและอาหารทางการแพทย์',
+      'BARCODE': '8852629000334',
+      'Medicine Type': 'นมและอาหารทางการแพทย์',
       'Item Type': '33',
       'Exp': '99991231',
+      'Location': '',
     },
     {
-      'Code': 'MS00000101',
-      'Name': 'DISPOSABLE SYRINGE 5 ml WITH NEEDLE',
-      'Package': 'BOX',
-      'Standard': '100 PCS / BOX',
-      'Unit': 'PCS',
-      'Barcode': '8859000100501',
-      'MEDICINE TYPE': 'เวชภัณฑ์',
-      'Item Type': '66',
+      'รูปภาพ': '',
+      'Code': 'Y0115479',
+      'Name': '1.0 mm Clear Cut Slit Knife 6/BOX',
+      'Package Unit': 'BOX',
+      'Standard': '6 PC / BOX',
+      'Unit': 'PC',
+      'BARCODE': '',
+      'Medicine Type': 'เวชภัณฑ์',
+      'Item Type': '35',
       'Exp': '99991231',
+      'Location': 'Shelf A-01',
     },
   ];
 
@@ -392,13 +400,14 @@ export const exportMasterDataToExcel = (items: MasterItem[]) => {
   const exportRows = items.map((item) => ({
     'Code': item.itemCode || '',
     'Name': item.itemName || '',
-    'Package': item.packageUnit || '',
+    'Package Unit': item.packageUnit || '',
     'Standard': item.standardPack || '',
     'Unit': item.unitName || '',
-    'Barcode': item.barcode || '',
+    'BARCODE': item.barcode || '',
     'MEDICINE TYPE': item.medicineType || '',
     'Item Type': item.itemType || '',
     'Exp': item.expiryDate || '',
+    'Location': item.location || '',
     'จำนวนล่าสุด': item.lastScannedQty !== undefined ? item.lastScannedQty : '',
     'ผู้บันทึกล่าสุด': item.lastVerifiedBy || '',
     'หมายเหตุล่าสุด': item.lastComment || '',
@@ -415,13 +424,55 @@ export const exportMasterDataToExcel = (items: MasterItem[]) => {
 };
 
 /**
+ * คัดเลือกเฉพาะประวัติการสแกน "ล่าสุด" ของแต่ละรหัส (Code / Barcode)
+ * โดยอิงลำดับรายการที่เรียงจากใหม่ไปเก่า (Newest First)
+ */
+export const deduplicateLatestScanLogs = (
+  logs: ScanVerificationResult[]
+): ScanVerificationResult[] => {
+  const seen = new Set<string>();
+  const latestOnly: ScanVerificationResult[] = [];
+
+  for (const log of logs) {
+    const key = (log.item?.itemCode || log.scannedCode || '').trim().toLowerCase();
+    if (!key) {
+      latestOnly.push(log);
+      continue;
+    }
+    if (seen.has(key)) continue;
+    seen.add(key);
+    latestOnly.push(log);
+  }
+
+  return latestOnly;
+};
+
+export interface ScanHistoryExportOptions {
+  latestPerCodeOnly?: boolean; // ค่าเริ่มต้น: true (เอาเฉพาะยอดล่าสุดของแต่ละ Code)
+  includeSystemDiff?: boolean; // รวมคอลัมน์ยอดระบบหลักและผลต่าง
+  includeVerifier?: boolean;   // รวมคอลัมน์ผู้บันทึก
+  includeComment?: boolean;    // รวมคอลัมน์หมายเหตุ
+}
+
+/**
  * 2. Export ประวัติการสแกนตรวจสอบ (Scan History Logs) ออกเป็นไฟล์ Excel (.xlsx)
+ * ค่าเริ่มต้นจะส่งออกเฉพาะ "ยอดล่าสุดของแต่ละ Code" และสามารถเลือกส่งออกทั้งหมด/เลือกคอลัมน์ได้
  */
 export const exportScanHistoryToExcel = (
   logs: ScanVerificationResult[],
-  masterItems: MasterItem[] = []
+  masterItems: MasterItem[] = [],
+  options: ScanHistoryExportOptions = {}
 ): boolean => {
-  if (!logs || logs.length === 0) {
+  const {
+    latestPerCodeOnly = true,
+    includeSystemDiff = true,
+    includeVerifier = true,
+    includeComment = true,
+  } = options;
+
+  const targetLogs = latestPerCodeOnly ? deduplicateLatestScanLogs(logs) : logs;
+
+  if (!targetLogs || targetLogs.length === 0) {
     alert('ไม่มีประวัติการสแกนสำหรับส่งออก');
     return false;
   }
@@ -435,37 +486,55 @@ export const exportScanHistoryToExcel = (
     }
   });
 
-  const exportRows = logs.map((log, index) => {
+  const exportRows = targetLogs.map((log, index) => {
     const unitName =
       log.item?.unitName ||
       unitLookup.get((log.scannedCode || '').trim().toLowerCase()) ||
       unitLookup.get((log.item?.itemCode || '').trim().toLowerCase()) ||
       '';
 
-    return {
+    const rawBarcode = (log.found ? log.item?.barcode || log.scannedCode || '' : log.scannedCode || '').trim();
+    const itemCode = (log.item?.itemCode || '').trim();
+    const cleanBarcode =
+      log.found && rawBarcode && itemCode && rawBarcode.toLowerCase() === itemCode.toLowerCase()
+        ? ''
+        : rawBarcode;
+
+    const row: Record<string, string | number> = {
       'ลำดับ': index + 1,
       'Time Stamp (เวลาบันทึก)': log.savedAt || log.scanTimestamp || '',
-      'BARCODE': log.scannedCode || '',
-      'Code (รหัส)': log.item?.itemCode || '',
+      'BARCODE': cleanBarcode,
+      'Code (รหัส)': itemCode,
       'Name (ชื่อยา / เวชภัณฑ์)': log.item?.itemName || (log.found ? '' : 'ไม่พบใน Supabase'),
       'ประเภท (Type)': log.item?.medicineType || '',
-      'จำนวนที่นับ (Physical)': log.quantity !== undefined ? log.quantity : 1,
+      'จำนวนที่นับ (Physical)': log.quantity !== undefined ? log.quantity : 0,
       'หน่วยนับ (Unit)': unitName,
-      'ยอดในระบบหลัก (System)': log.systemStockQty !== undefined ? log.systemStockQty : '-',
-      'ผลต่าง (Diff)':
+    };
+
+    if (includeSystemDiff) {
+      row['ยอดในระบบหลัก (System)'] = log.systemStockQty !== undefined ? log.systemStockQty : '-';
+      row['ผลต่าง (Diff)'] =
         log.diffQty !== undefined
           ? log.diffQty > 0
             ? `+${log.diffQty}`
             : log.diffQty
-          : '-',
-      'ผู้บันทึก (Verified By)': log.verifiedBy || '',
-      'คอมเมนต์ / หมายเหตุ': log.comment || '',
-      'สถานะการตรวจ': log.found ? 'MATCHED' : 'NOT FOUND',
-    };
+          : '-';
+    }
+
+    if (includeVerifier) {
+      row['ผู้บันทึก (Verified By)'] = log.verifiedBy || '';
+    }
+
+    if (includeComment) {
+      row['คอมเมนต์ / หมายเหตุ'] = log.comment || '';
+    }
+
+    row['สถานะการตรวจ'] = log.found ? 'MATCHED' : 'NOT FOUND';
+    return row;
   });
 
   const ws = XLSX.utils.json_to_sheet(exportRows);
-  ws['!cols'] = [
+  const cols: { wch: number }[] = [
     { wch: 7 },  // ลำดับ
     { wch: 24 }, // Time Stamp
     { wch: 18 }, // BARCODE
@@ -474,19 +543,27 @@ export const exportScanHistoryToExcel = (
     { wch: 16 }, // ประเภท
     { wch: 16 }, // จำนวนที่นับ
     { wch: 12 }, // หน่วยนับ
-    { wch: 16 }, // ยอดในระบบหลัก
-    { wch: 12 }, // ผลต่าง
-    { wch: 24 }, // ผู้บันทึก
-    { wch: 28 }, // คอมเมนต์
-    { wch: 14 }, // สถานะ
   ];
+  if (includeSystemDiff) {
+    cols.push({ wch: 16 }, { wch: 12 });
+  }
+  if (includeVerifier) {
+    cols.push({ wch: 24 });
+  }
+  if (includeComment) {
+    cols.push({ wch: 28 });
+  }
+  cols.push({ wch: 14 }); // สถานะ
+  ws['!cols'] = cols;
 
   const wb = XLSX.utils.book_new();
-  XLSX.utils.book_append_sheet(wb, ws, 'ScanHistory');
+  XLSX.utils.book_append_sheet(wb, ws, latestPerCodeOnly ? 'ScanHistoryLatest' : 'ScanHistoryAll');
 
   const now = new Date();
   const dateStr = now.toISOString().split('T')[0];
-  const fileName = `Scan_Audit_Logs_${dateStr}.xlsx`;
+  const fileName = latestPerCodeOnly
+    ? `Scan_History_Latest_${dateStr}.xlsx`
+    : `Scan_History_All_${dateStr}.xlsx`;
 
   // ใช้ Blob download เพื่อให้ดาวน์โหลดได้เสถียรทั้งบน PC, iPad Safari และมือถือ
   const wbout = XLSX.write(wb, { bookType: 'xlsx', type: 'array' });
@@ -870,4 +947,55 @@ export const exportImportIssuesToExcel = (
   link.click();
   document.body.removeChild(link);
   setTimeout(() => URL.revokeObjectURL(url), 1000);
+};
+
+/**
+ * 8. Export Log ประวัติการล้างข้อมูล Scan History ออกเป็นไฟล์ Excel
+ */
+export const exportHistoryClearLogsToExcel = (logs: HistoryClearAuditLog[]): boolean => {
+  if (!logs || logs.length === 0) {
+    alert('ยังไม่มีประวัติการล้าง History สำหรับส่งออก');
+    return false;
+  }
+
+  const exportRows = logs.map((log, idx) => ({
+    'ลำดับ': idx + 1,
+    'วัน-เวลาที่ล้างประวัติ': log.clearedAt ? new Date(log.clearedAt).toLocaleString('th-TH') : '-',
+    'รหัสพนักงานผู้ดำเนินการ': log.clearedByEmployeeId || '-',
+    'ชื่อผู้ดำเนินการ': log.clearedByName || '-',
+    'สิทธิ์ (Role)': log.clearedByRole === 'admin' ? 'Admin' : 'User ปกติ',
+    'จำนวนรายการที่ถูกลบ': log.deletedCount,
+    'เหตุผล / หมายเหตุ': log.reason || '-',
+  }));
+
+  const ws = XLSX.utils.json_to_sheet(exportRows);
+  ws['!cols'] = [
+    { wch: 8 },
+    { wch: 24 },
+    { wch: 20 },
+    { wch: 28 },
+    { wch: 14 },
+    { wch: 20 },
+    { wch: 45 },
+  ];
+
+  const wb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb, ws, 'HistoryClearLogs');
+
+  const dateStr = new Date().toISOString().split('T')[0];
+  const fileName = `History_Clear_Audit_Logs_${dateStr}.xlsx`;
+
+  const wbout = XLSX.write(wb, { bookType: 'xlsx', type: 'array' });
+  const blob = new Blob([wbout], {
+    type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = fileName;
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  return true;
 };

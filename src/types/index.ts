@@ -65,8 +65,19 @@ export interface EmployeeUser {
   fullName: string;
   department?: string;
   role?: 'admin' | 'operator';
+  canClearHistory?: boolean;
   isActive?: boolean;
   createdAt?: string;
+}
+
+export interface HistoryClearAuditLog {
+  id: string;
+  clearedByEmployeeId: string;
+  clearedByName: string;
+  clearedByRole: string;
+  deletedCount: number;
+  reason: string;
+  clearedAt: string;
 }
 
 export interface VerificationItem {
