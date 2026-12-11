@@ -67,6 +67,7 @@ export const StockReconciliationView: React.FC<StockReconciliationViewProps> = (
   const [importProgress, setImportProgress] = useState(0);
   const [searchFilter, setSearchFilter] = useState('');
   const [statusFilter, setStatusFilter] = useState<'all' | 'match' | 'diff' | 'uncounted'>('all');
+  const [displayLimit, setDisplayLimit] = useState<10 | 50 | 'all'>(10);
   const [feedback, setFeedback] = useState<{ type: 'success' | 'error' | 'warning'; message: string } | null>(null);
 
   // State สำหรับหน้าต่าง Map คอลัมน์ (Code & ยอดจากระบบ Main)
@@ -219,7 +220,7 @@ export const StockReconciliationView: React.FC<StockReconciliationViewProps> = (
     const matchQuery =
       item.itemName.toLowerCase().includes(searchFilter.toLowerCase()) ||
       item.itemCode.toLowerCase().includes(searchFilter.toLowerCase()) ||
-      item.barcode.toLowerCase().includes(searchFilter.toLowerCase());
+      (item.barcode || '').toLowerCase().includes(searchFilter.toLowerCase());
 
     if (!matchQuery) return false;
 
@@ -237,6 +238,9 @@ export const StockReconciliationView: React.FC<StockReconciliationViewProps> = (
     }
     return true;
   });
+
+  const visibleItems =
+    displayLimit === 'all' ? filteredItems : filteredItems.slice(0, displayLimit);
 
   return (
     <Box>
@@ -370,7 +374,7 @@ export const StockReconciliationView: React.FC<StockReconciliationViewProps> = (
             }}
           >
             <Typography variant="caption" sx={{ color: '#64748b', fontWeight: 700 }}>
-              รายการยาทั้งหมด
+              รายการทั้งหมด (ยา &amp; เวชภัณฑ์)
             </Typography>
             <Typography variant="h4" sx={{ fontWeight: 800, color: '#0f172a', mt: 0.5 }}>
               {totalItems}
@@ -472,37 +476,70 @@ export const StockReconciliationView: React.FC<StockReconciliationViewProps> = (
       {/* Table Section */}
       <Card elevation={0} sx={{ borderRadius: 0, border: '1px solid rgba(226, 232, 240, 0.8)', bgcolor: '#ffffff' }}>
         <Box sx={{ p: 2.5, display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 2 }}>
-          <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.5 }}>
+          <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.5, flexWrap: 'wrap' }}>
             <Typography variant="h6" sx={{ fontWeight: 800 }}>
-              ตารางเปรียบเทียบผลต่างสต็อก ({filteredItems.length} รายการ)
+              ตารางเปรียบเทียบผลต่างสต็อก
             </Typography>
+            <Chip
+              label={`แสดง ${visibleItems.length} จาก ${filteredItems.length} รายการ`}
+              size="small"
+              color="primary"
+              sx={{ fontWeight: 700 }}
+            />
             {statusFilter !== 'all' && (
               <Chip
                 label={`ฟิลเตอร์: ${statusFilter === 'match' ? 'ยอดตรง' : statusFilter === 'diff' ? 'มียอดต่าง' : 'ยังไม่นับ'}`}
                 onDelete={() => setStatusFilter('all')}
                 size="small"
-                color="primary"
+                color="secondary"
               />
             )}
           </Box>
 
-          <TextField
-            size="small"
-            placeholder="ค้นหาชื่อยา, รหัสยา หรือบาร์โค้ด..."
-            value={searchFilter}
-            onChange={(e) => setSearchFilter(e.target.value)}
-            sx={{ width: { xs: '100%', sm: 340 } }}
-            slotProps={{
-              input: {
-                startAdornment: (
-                  <InputAdornment position="start">
-                    <SearchRoundedIcon sx={{ color: 'text.secondary' }} />
-                  </InputAdornment>
-                ),
-                sx: { borderRadius: 1.5, bgcolor: '#f8fafc' },
-              },
-            }}
-          />
+          <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, flexWrap: 'wrap', width: { xs: '100%', md: 'auto' } }}>
+            <Button
+              size="small"
+              variant={displayLimit === 10 ? 'contained' : 'outlined'}
+              onClick={() => setDisplayLimit(10)}
+              sx={{ borderRadius: 1.5, fontWeight: 700, minWidth: 0, px: 1.5 }}
+            >
+              10 รายการแรก
+            </Button>
+            <Button
+              size="small"
+              variant={displayLimit === 50 ? 'contained' : 'outlined'}
+              onClick={() => setDisplayLimit(50)}
+              sx={{ borderRadius: 1.5, fontWeight: 700, minWidth: 0, px: 1.5 }}
+            >
+              50 รายการแรก
+            </Button>
+            <Button
+              size="small"
+              variant={displayLimit === 'all' ? 'contained' : 'outlined'}
+              onClick={() => setDisplayLimit('all')}
+              sx={{ borderRadius: 1.5, fontWeight: 700, minWidth: 0, px: 1.5 }}
+            >
+              ทั้งหมด
+            </Button>
+
+            <TextField
+              size="small"
+              placeholder="ค้นหาชื่อยา/เวชภัณฑ์, รหัส หรือบาร์โค้ด..."
+              value={searchFilter}
+              onChange={(e) => setSearchFilter(e.target.value)}
+              sx={{ width: { xs: '100%', sm: 280 } }}
+              slotProps={{
+                input: {
+                  startAdornment: (
+                    <InputAdornment position="start">
+                      <SearchRoundedIcon sx={{ color: 'text.secondary' }} />
+                    </InputAdornment>
+                  ),
+                  sx: { borderRadius: 1.5, bgcolor: '#f8fafc' },
+                },
+              }}
+            />
+          </Box>
         </Box>
 
         <TableContainer sx={{ maxHeight: 560, borderRadius: 0 }}>
@@ -510,7 +547,7 @@ export const StockReconciliationView: React.FC<StockReconciliationViewProps> = (
             <TableHead>
               <TableRow sx={{ bgcolor: '#f8fafc' }}>
                 <TableCell sx={{ fontWeight: 700, bgcolor: '#f8fafc' }}>BARCODE</TableCell>
-                <TableCell sx={{ fontWeight: 700, bgcolor: '#f8fafc' }}>Code (รหัสยา)</TableCell>
+                <TableCell sx={{ fontWeight: 700, bgcolor: '#f8fafc' }}>Code (รหัส)</TableCell>
                 <TableCell sx={{ fontWeight: 700, bgcolor: '#f8fafc' }}>Name (ชื่อยา / เวชภัณฑ์)</TableCell>
                 <TableCell align="center" sx={{ fontWeight: 700, bgcolor: '#f8fafc' }}>ยอดในระบบหลัก</TableCell>
                 <TableCell align="center" sx={{ fontWeight: 700, bgcolor: '#f8fafc' }}>นับได้จริง</TableCell>
@@ -530,7 +567,7 @@ export const StockReconciliationView: React.FC<StockReconciliationViewProps> = (
                   </TableCell>
                 </TableRow>
               ) : (
-                filteredItems.map((row) => {
+                visibleItems.map((row) => {
                   const sys = row.systemStockQty;
                   const phys = row.lastScannedQty;
                   let diff: number | null = null;
@@ -544,8 +581,8 @@ export const StockReconciliationView: React.FC<StockReconciliationViewProps> = (
 
                   return (
                     <TableRow key={row.id} hover>
-                      <TableCell sx={{ fontFamily: 'monospace', fontWeight: 700 }}>
-                        {row.barcode}
+                      <TableCell sx={{ fontFamily: 'monospace', fontWeight: 700, color: row.barcode ? 'inherit' : '#94a3b8' }}>
+                        {row.barcode || '-'}
                       </TableCell>
                       <TableCell sx={{ fontFamily: 'monospace', fontWeight: 700, color: 'primary.main' }}>
                         {row.itemCode}
@@ -638,10 +675,10 @@ export const StockReconciliationView: React.FC<StockReconciliationViewProps> = (
             <Grid container spacing={2}>
               <Grid size={{ xs: 12, sm: 6 }}>
                 <FormControl fullWidth size="small">
-                  <InputLabel>คอลัมน์ Code (รหัสยาสำหรับ Map)</InputLabel>
+                  <InputLabel>คอลัมน์ Code (รหัสสำหรับ Map)</InputLabel>
                   <Select
                     value={selectedCodeCol}
-                    label="คอลัมน์ Code (รหัสยาสำหรับ Map)"
+                    label="คอลัมน์ Code (รหัสสำหรับ Map)"
                     onChange={(e) => setSelectedCodeCol(e.target.value)}
                     disabled={importing}
                   >

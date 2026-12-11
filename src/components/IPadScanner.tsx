@@ -133,7 +133,7 @@ export const IPadScanner: FC<IPadScannerProps> = ({ masterItems, onScanResult, c
       if (!foundItem && masterItems.length > 0) {
         foundItem = masterItems.find(
           (item) =>
-            item.barcode.toLowerCase() === cleanCode.toLowerCase() ||
+            (item.barcode && item.barcode.toLowerCase() === cleanCode.toLowerCase()) ||
             item.itemCode.toLowerCase() === cleanCode.toLowerCase()
         ) || null;
       }
@@ -157,7 +157,7 @@ export const IPadScanner: FC<IPadScannerProps> = ({ masterItems, onScanResult, c
           found: true,
           item: foundItem,
           verificationStatus: 'VALID',
-          message: `พบข้อมูล: [${foundItem.itemCode}] ${foundItem.itemName} (${foundItem.medicineType || 'ยา'})`,
+          message: `พบข้อมูล: [${foundItem.itemCode}] ${foundItem.itemName} (${foundItem.medicineType || 'ยา/เวชภัณฑ์'})`,
         };
       }
 
@@ -506,7 +506,7 @@ export const IPadScanner: FC<IPadScannerProps> = ({ masterItems, onScanResult, c
                 fullWidth
                 size="small"
                 inputRef={barcodeInputRef}
-                placeholder="สแกนบาร์โค้ด / ยิงปืน Barcode / พิมพ์รหัสยา..."
+                placeholder="สแกนบาร์โค้ด / ยิงปืน Barcode / พิมพ์รหัสยาหรือเวชภัณฑ์..."
                 value={manualCode}
                 onChange={(e) => setManualCode(e.target.value)}
                 onKeyDown={(e) => {
@@ -612,7 +612,7 @@ export const IPadScanner: FC<IPadScannerProps> = ({ masterItems, onScanResult, c
                       fontSize: { xs: '1rem', sm: '1.2rem' },
                     }}
                   >
-                    {lastResult.found ? 'พบข้อมูลยาในระบบ' : 'ไม่พบข้อมูลยานี้ในระบบ'}
+                    {lastResult.found ? 'พบข้อมูลยา / เวชภัณฑ์ในระบบ' : 'ไม่พบข้อมูลรายการนี้ในระบบ'}
                   </Typography>
                 </Box>
 
@@ -635,7 +635,7 @@ export const IPadScanner: FC<IPadScannerProps> = ({ masterItems, onScanResult, c
                   <Grid size={{ xs: 12, sm: 6 }}>
                     <Box sx={{ p: 1.5, borderRadius: 2, bgcolor: '#ffffff', border: '1px solid #e2e8f0' }}>
                       <Typography variant="caption" color="text.secondary" sx={{ display: 'block', fontWeight: 600 }}>
-                        ชื่อยา / สินค้า (Name)
+                        ชื่อยา / เวชภัณฑ์ (Name)
                       </Typography>
                       <Typography variant="body1" sx={{ fontWeight: 800, color: '#0f172a', wordBreak: 'break-word' }}>
                         {lastResult.item.itemName}
@@ -646,7 +646,7 @@ export const IPadScanner: FC<IPadScannerProps> = ({ masterItems, onScanResult, c
                   <Grid size={{ xs: 6, sm: 3 }}>
                     <Box sx={{ p: 1.5, borderRadius: 2, bgcolor: '#ffffff', border: '1px solid #e2e8f0' }}>
                       <Typography variant="caption" color="text.secondary" sx={{ display: 'block', fontWeight: 600 }}>
-                        รหัสยา (Code)
+                        รหัสสินค้า (Code)
                       </Typography>
                       <Typography variant="body1" sx={{ fontWeight: 800, color: 'primary.main', fontFamily: 'monospace' }}>
                         {lastResult.item.itemCode}
@@ -659,11 +659,45 @@ export const IPadScanner: FC<IPadScannerProps> = ({ masterItems, onScanResult, c
                       <Typography variant="caption" color="text.secondary" sx={{ display: 'block', fontWeight: 600 }}>
                         บาร์โค้ด (Barcode)
                       </Typography>
-                      <Typography variant="body1" sx={{ fontWeight: 800, fontFamily: 'monospace' }}>
-                        {lastResult.item.barcode}
+                      <Typography variant="body1" sx={{ fontWeight: 800, fontFamily: 'monospace', color: lastResult.item.barcode ? 'text.primary' : 'text.disabled' }}>
+                        {lastResult.item.barcode || '-'}
                       </Typography>
                     </Box>
                   </Grid>
+
+                  {(lastResult.item.standardPack || lastResult.item.packageUnit) && (
+                    <Grid size={{ xs: 12 }}>
+                      <Box
+                        sx={{
+                          px: 1.5,
+                          py: 1,
+                          borderRadius: 2,
+                          bgcolor: '#f8fafc',
+                          border: '1px solid #e2e8f0',
+                          display: 'flex',
+                          flexWrap: 'wrap',
+                          gap: 2,
+                          alignItems: 'center',
+                        }}
+                      >
+                        {lastResult.item.standardPack && (
+                          <Typography variant="caption" sx={{ fontWeight: 700, color: '#334155' }}>
+                            Standard: <strong style={{ color: '#0284c7' }}>{lastResult.item.standardPack}</strong>
+                          </Typography>
+                        )}
+                        {lastResult.item.packageUnit && (
+                          <Typography variant="caption" sx={{ fontWeight: 700, color: '#334155' }}>
+                            Package: <strong>{lastResult.item.packageUnit}</strong>
+                          </Typography>
+                        )}
+                        {lastResult.item.itemType && (
+                          <Typography variant="caption" sx={{ fontWeight: 600, color: '#64748b' }}>
+                            Item Type: {lastResult.item.itemType}
+                          </Typography>
+                        )}
+                      </Box>
+                    </Grid>
+                  )}
                 </Grid>
               ) : (
                 <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
@@ -973,7 +1007,7 @@ export const IPadScanner: FC<IPadScannerProps> = ({ masterItems, onScanResult, c
                   <TextField
                     fullWidth
                     size="small"
-                    placeholder="หมายเหตุเพิ่มเติม (ถ้ามี เช่น ยาแตกหัก, เบิกด่วน, นับรอบเช้า)"
+                    placeholder="หมายเหตุเพิ่มเติม (ถ้ามี เช่น ชำรุด/แตกหัก, เบิกด่วน, นับรอบเช้า)"
                     value={comment}
                     onChange={(e) => {
                       setComment(e.target.value);

@@ -1,7 +1,91 @@
 import * as XLSX from 'xlsx';
-import type { MasterItem, SystemStockImportItem } from '../types';
+import type {
+  MasterItem,
+  SystemStockImportItem,
+  ScanVerificationResult,
+  ImportIssueRow,
+} from '../types';
 
-export const parseExcelFile = async (file: File): Promise<MasterItem[]> => {
+const EXCEL_ERROR_VALUES = new Set([
+  '#n/a',
+  '#value!',
+  '#ref!',
+  '#name?',
+  '#div/0!',
+  '#num!',
+  '#null!',
+  'n/a',
+  'na',
+  'null',
+  'undefined',
+]);
+
+const BARCODE_PLACEHOLDER_VALUES = new Set([
+  'none',
+  'false',
+  'true',
+  'no barcode',
+  'no qr',
+  'no qr code',
+  'no barcode and qr',
+  'no barcode and qr code',
+  'no barcode & qr',
+  'no barcode & qr code',
+  'no barcode/qr',
+  'no barcode / qr',
+  'nobarcode',
+  'noqrcode',
+  'ไม่มี',
+  'ไม่มีบาร์โค้ด',
+  'ไม่มีบาร์โค้ดและคิวอาร์โค้ด',
+  'ไม่มี barcode',
+  'ไม่มี barcode และ qr',
+  'ไม่ระบุ',
+  'รอระบุ',
+  'x',
+  'xx',
+  'xxx',
+]);
+
+/**
+ * ล้างค่าขยะ / Excel Formula Error (เช่น #N/A, #VALUE!, N/A) และอักขระซ่อนให้เป็นค่าว่าง
+ */
+const cleanExcelValue = (val: unknown): string => {
+  if (val === null || val === undefined) return '';
+  const str = String(val)
+    .replace(/[\u200B-\u200D\uFEFF\u00A0]/g, ' ')
+    .trim();
+  if (!str) return '';
+  if (EXCEL_ERROR_VALUES.has(str.toLowerCase())) return '';
+  return str;
+};
+
+/**
+ * ล้างค่าขยะเฉพาะช่อง Barcode (รวมถึง "-", "--", "0", "0000", "ไม่มี", "none", "no barcode and qr")
+ * ให้เป็นค่าว่าง เพื่อไม่ให้ระบบเข้าใจผิดว่าเป็นบาร์โค้ดจริง
+ */
+const cleanBarcodeValue = (val: unknown): string => {
+  const str = cleanExcelValue(val);
+  if (!str) return '';
+  const normalized = str.toLowerCase().replace(/\s+/g, ' ');
+  if (BARCODE_PLACEHOLDER_VALUES.has(normalized)) return '';
+  // รองรับรูปแบบข้อความที่ขึ้นต้นด้วย "no barcode" หรือ "ไม่มีบาร์โค้ด"
+  if (/^no\s*bar\s*code(\s*(and|&|\/)\s*qr(\s*code)?)?$/.test(normalized)) return '';
+  // ถ้ามีแต่เลข 0, ขีด "-", ขีดล่าง "_", จุด "." หรือช่องว่างล้วนๆ ถือว่าไม่มีบาร์โค้ดจริง
+  if (/^[0\-_.\s]+$/.test(str)) return '';
+  return str;
+};
+
+export interface ParsedExcelReport {
+  sheetName: string;
+  sheetCount: number;
+  totalExcelRows: number;
+  items: MasterItem[];
+  emptyBarcodeCount: number;
+  skippedRows: ImportIssueRow[];
+}
+
+export const parseExcelFileWithReport = async (file: File): Promise<ParsedExcelReport> => {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
 
@@ -15,141 +99,189 @@ export const parseExcelFile = async (file: File): Promise<MasterItem[]> => {
         const jsonRows: any[] = XLSX.utils.sheet_to_json(worksheet, { defval: '' });
 
         if (!jsonRows || jsonRows.length === 0) {
-          resolve([]);
+          resolve({
+            sheetName: firstSheetName || 'Sheet1',
+            sheetCount: workbook.SheetNames.length,
+            totalExcelRows: 0,
+            items: [],
+            emptyBarcodeCount: 0,
+            skippedRows: [],
+          });
           return;
         }
 
-        const items: MasterItem[] = jsonRows.map((row, index) => {
-          // Normalize column keys to lowercase and trim spaces for robust matching
+        const items: MasterItem[] = [];
+        const skippedRows: ImportIssueRow[] = [];
+        let emptyBarcodeCount = 0;
+
+        jsonRows.forEach((row, index) => {
+          const excelRow = index + 2; // แถวที่ 1 คือหัวตาราง
+
+          // Normalize column keys to lowercase and trim spaces/symbols for robust matching
           const lowerKeyMap: Record<string, any> = {};
           Object.keys(row).forEach((k) => {
-            const cleanKey = k.trim().toLowerCase().replace(/\s+/g, '');
+            const cleanKey = k.trim().toLowerCase().replace(/[\s_]+/g, '');
             lowerKeyMap[cleanKey] = row[k];
           });
 
-          // 1. Medicine Type / ชนิดยา
-          const medicineType = String(
-            lowerKeyMap['medicinetype'] ||
-            lowerKeyMap['medicine_type'] ||
-            lowerKeyMap['ชนิดยา'] ||
-            lowerKeyMap['ประเภทยา'] ||
-            lowerKeyMap['type'] ||
-            ''
-          ).trim();
+          // 1. Item Code / รหัสยาและเวชภัณฑ์ (Code) — คีย์หลักแยกจาก Barcode
+          const itemCode = cleanExcelValue(
+            lowerKeyMap['code'] ||
+            lowerKeyMap['itemcode'] ||
+            lowerKeyMap['รหัส'] ||
+            lowerKeyMap['รหัสยา'] ||
+            lowerKeyMap['รหัสเวชภัณฑ์'] ||
+            lowerKeyMap['รหัสสินค้า']
+          );
 
-          // 2. Barcode (รองรับ: BARCODE สินค้าผู้ต้อง, BARCODE, บาร์โค้ด)
-          const barcode = String(
+          // 2. Barcode (ล้าง #N/A, "-", "0", "ไม่มี" ออก — หากไม่มีบาร์โค้ดให้ปล่อยว่างไว้เลย ไม่เอา Code มาแทน)
+          const barcode = cleanBarcodeValue(
             lowerKeyMap['barcodeสินค้าผู้ต้อง'] ||
             lowerKeyMap['barcodeสินค้าผู้ต้องฯ'] ||
             lowerKeyMap['barcodeผู้ต้อง'] ||
             lowerKeyMap['barcode'] ||
-            lowerKeyMap['bar_code'] ||
             lowerKeyMap['qr'] ||
             lowerKeyMap['qrcode'] ||
             lowerKeyMap['รหัสบาร์โค้ด'] ||
-            lowerKeyMap['บาร์โค้ด'] ||
-            lowerKeyMap['code'] ||
-            `BC-${index + 1}`
-          ).trim();
+            lowerKeyMap['บาร์โค้ด']
+          );
 
-          // 3. Item Code / รหัสสินค้า (Code)
-          const itemCode = String(
-            lowerKeyMap['code'] ||
-            lowerKeyMap['itemcode'] ||
-            lowerKeyMap['item_code'] ||
-            lowerKeyMap['รหัส'] ||
-            lowerKeyMap['รหัสยา'] ||
-            lowerKeyMap['รหัสสินค้า'] ||
-            barcode
-          ).trim();
-
-          // 4. Name / ชื่อยา (Name)
-          const itemName = String(
+          // 3. Name / ชื่อยาและเวชภัณฑ์ (Name)
+          const rawName = cleanExcelValue(
             lowerKeyMap['name'] ||
             lowerKeyMap['itemname'] ||
-            lowerKeyMap['item_name'] ||
+            lowerKeyMap['supplyname'] ||
+            lowerKeyMap['description'] ||
             lowerKeyMap['ชื่อยา'] ||
+            lowerKeyMap['ชื่อเวชภัณฑ์'] ||
+            lowerKeyMap['ชื่อยาและเวชภัณฑ์'] ||
             lowerKeyMap['ชื่อ'] ||
             lowerKeyMap['ชื่อสินค้า'] ||
-            lowerKeyMap['รายการ'] ||
-            'ไม่ระบุชื่อ'
-          ).trim();
+            lowerKeyMap['รายการ']
+          );
 
-          // 5. Unit Name / หน่วยนับ (Unit Name)
-          const unitName = String(
+          // ข้ามแถวที่ไม่มีรหัส Code
+          if (!itemCode) {
+            if (rawName || barcode || Object.values(row).some((v) => cleanExcelValue(v) !== '')) {
+              skippedRows.push({
+                excelRow,
+                category: 'SKIPPED_BLANK',
+                itemCode: '',
+                originalBarcode: barcode,
+                assignedBarcode: '',
+                itemName: rawName || '(แถวว่าง / ไม่มีชื่อ)',
+                reason: 'ไม่มีรหัสยา/เวชภัณฑ์ (Code) ในแถวนี้',
+              });
+            }
+            return;
+          }
+
+          if (!barcode) {
+            emptyBarcodeCount += 1;
+          }
+
+          const finalItemCode = itemCode;
+          const itemName = rawName || 'ไม่ระบุชื่อ';
+
+          // 4. Medicine Type / ประเภทยาและเวชภัณฑ์ (ล้าง #N/A ออก และไม่เอา Item Type ที่เป็นตัวเลข 33/66 มาทับ)
+          const medicineType = cleanExcelValue(
+            lowerKeyMap['medicinetype'] ||
+            lowerKeyMap['supplytype'] ||
+            lowerKeyMap['category'] ||
+            lowerKeyMap['ชนิดยา'] ||
+            lowerKeyMap['ประเภทยา'] ||
+            lowerKeyMap['ประเภทเวชภัณฑ์'] ||
+            lowerKeyMap['ชนิดเวชภัณฑ์'] ||
+            lowerKeyMap['ประเภทสินค้า'] ||
+            lowerKeyMap['ประเภท'] ||
+            lowerKeyMap['หมวดหมู่'] ||
+            lowerKeyMap['type']
+          );
+
+          // 5. Unit Name / หน่วยนับ (Unit / Unit Name)
+          const unitName = cleanExcelValue(
             lowerKeyMap['unitname'] ||
-            lowerKeyMap['unit_name'] ||
             lowerKeyMap['unit'] ||
             lowerKeyMap['หน่วย'] ||
-            lowerKeyMap['หน่วยนับ'] ||
-            ''
-          ).trim();
+            lowerKeyMap['หน่วยนับ']
+          );
 
-          // 6. Image / รูปภาพ
-          const imageUrl = String(
+          // 6. Package (เช่น BOX, PFP, CAN, BOT)
+          const packageUnit = cleanExcelValue(
+            lowerKeyMap['package'] ||
+            lowerKeyMap['pack'] ||
+            lowerKeyMap['บรรจุภัณฑ์']
+          );
+
+          // 7. Standard (เช่น 90 CAP / BOX, 1 CAN / CAN)
+          const standardPack = cleanExcelValue(
+            lowerKeyMap['standard'] ||
+            lowerKeyMap['std'] ||
+            lowerKeyMap['ขนาดบรรจุ']
+          );
+
+          // 8. Item Type (เช่น 33, 66)
+          const itemType = cleanExcelValue(lowerKeyMap['itemtype']);
+
+          // 9. Image / รูปภาพ
+          const imageUrl = cleanExcelValue(
             lowerKeyMap['รูปภาพ'] ||
             lowerKeyMap['image'] ||
             lowerKeyMap['imageurl'] ||
-            lowerKeyMap['photo'] ||
-            ''
-          ).trim();
+            lowerKeyMap['photo']
+          );
 
-          // 7. Department / คลัง / แผนก
-          const department = String(
-            lowerKeyMap['department'] ||
-            lowerKeyMap['dept'] ||
-            lowerKeyMap['ward'] ||
-            lowerKeyMap['แผนก'] ||
-            lowerKeyMap['คลัง'] ||
-            lowerKeyMap['คลังยา'] ||
+          // 10. Department / คลัง / แผนก
+          const department =
+            cleanExcelValue(
+              lowerKeyMap['department'] ||
+              lowerKeyMap['dept'] ||
+              lowerKeyMap['ward'] ||
+              lowerKeyMap['แผนก'] ||
+              lowerKeyMap['คลัง'] ||
+              lowerKeyMap['คลังยา']
+            ) ||
             medicineType ||
-            'Pharmacy / คลังยา'
-          ).trim();
+            'Pharmacy / คลังยา';
 
-          // 8. Sterilization / MFG Date
-          const sterilizationDate = String(
+          // 11. Sterilization / MFG Date
+          const sterilizationDate = cleanExcelValue(
             lowerKeyMap['sterilizationdate'] ||
-            lowerKeyMap['sterile_date'] ||
+            lowerKeyMap['steriledate'] ||
             lowerKeyMap['mfgdate'] ||
             lowerKeyMap['วันที่ผลิต'] ||
-            lowerKeyMap['วันฆ่าเชื้อ'] ||
-            ''
-          ).trim();
+            lowerKeyMap['วันฆ่าเชื้อ']
+          );
 
-          // 9. Expiry Date (EXP)
-          const expiryDate = String(
+          // 12. Expiry Date (Exp เช่น 99991231)
+          const expiryDate = cleanExcelValue(
             lowerKeyMap['expirydate'] ||
-            lowerKeyMap['exp_date'] ||
+            lowerKeyMap['expdate'] ||
             lowerKeyMap['exp'] ||
             lowerKeyMap['expire'] ||
-            lowerKeyMap['วันหมดอายุ'] ||
-            ''
-          ).trim();
+            lowerKeyMap['วันหมดอายุ']
+          );
 
-          // 10. Lot Number
-          const lotNumber = String(
+          // 13. Lot Number
+          const lotNumber = cleanExcelValue(
             lowerKeyMap['lotnumber'] ||
             lowerKeyMap['lot'] ||
-            lowerKeyMap['lot_no'] ||
-            lowerKeyMap['หมายเลขlot'] ||
-            ''
-          ).trim();
+            lowerKeyMap['lotno'] ||
+            lowerKeyMap['หมายเลขlot']
+          );
 
-          // 11. Location / Shelf
-          const location = String(
+          // 14. Location / Shelf
+          const location = cleanExcelValue(
             lowerKeyMap['location'] ||
             lowerKeyMap['shelf'] ||
             lowerKeyMap['สถานที่เก็บ'] ||
-            lowerKeyMap['ชั้นวาง'] ||
-            ''
-          ).trim();
+            lowerKeyMap['ชั้นวาง']
+          );
 
           // Status detection
-          const rawStatus = String(
-            lowerKeyMap['status'] ||
-            lowerKeyMap['สถานะ'] ||
-            'available'
-          ).toLowerCase().trim();
+          const rawStatus = (
+            cleanExcelValue(lowerKeyMap['status'] || lowerKeyMap['สถานะ']) || 'available'
+          ).toLowerCase();
 
           let status: MasterItem['status'] = 'available';
           if (rawStatus.includes('expire') || rawStatus.includes('หมดอายุ')) {
@@ -158,13 +290,16 @@ export const parseExcelFile = async (file: File): Promise<MasterItem[]> => {
             status = 'recalled';
           }
 
-          return {
+          items.push({
             id: `item-${Date.now()}-${index}`,
             barcode,
-            itemCode,
+            itemCode: finalItemCode,
             itemName,
             medicineType,
             unitName,
+            packageUnit,
+            standardPack,
+            itemType,
             imageUrl,
             department,
             sterilizationDate,
@@ -173,11 +308,19 @@ export const parseExcelFile = async (file: File): Promise<MasterItem[]> => {
             location,
             status,
             importedAt: new Date().toISOString(),
+            excelRowNumber: excelRow,
             rawExtra: row,
-          };
+          });
         });
 
-        resolve(items);
+        resolve({
+          sheetName: firstSheetName || 'Sheet1',
+          sheetCount: workbook.SheetNames.length,
+          totalExcelRows: jsonRows.length,
+          items,
+          emptyBarcodeCount,
+          skippedRows,
+        });
       } catch (err) {
         reject(err);
       }
@@ -188,47 +331,53 @@ export const parseExcelFile = async (file: File): Promise<MasterItem[]> => {
   });
 };
 
+export const parseExcelFile = async (file: File): Promise<MasterItem[]> => {
+  const report = await parseExcelFileWithReport(file);
+  return report.items;
+};
+
 export const exportTemplateExcel = () => {
-  // สร้าง Template ให้ตรงกับรูปแบบไฟล์ของคุณเป๊ะๆ
+  // สร้าง Template ให้ตรงกับรูปแบบไฟล์รายการยาและเวชภัณฑ์ล่าสุด
   const sampleData = [
     {
-      'MEDICINE TYPE': 'ยาเม็ด',
-      'รูปภาพ': '',
-      'BARCODE สินค้าผู้ต้องฯ': '8852629000372',
-      'Code': 'AA00000291',
-      'Name': 'ABILIFY 2 mg TABLET (ARIPIPRAZOLE)',
-      'Unit Name': 'TAB',
+      'Code': 'B0102170',
+      'Name': '# 100 mg BIO-QUInone Q10 CAPSULE (UBIDECARENONE (COENZYME Q10))',
+      'Package': 'BOX',
+      'Standard': '90 CAP / BOX',
+      'Unit': 'CAP',
+      'Barcode': '',
+      'MEDICINE TYPE': 'ยาเม็ด/แคปซูล',
+      'Item Type': '33',
+      'Exp': '99991231',
     },
     {
-      'MEDICINE TYPE': 'ยาเม็ด',
-      'รูปภาพ': '',
-      'BARCODE สินค้าผู้ต้องฯ': '8852629000389',
-      'Code': 'AA00000292',
-      'Name': 'ABILIFY 5 mg TABLET (ARIPIPRAZOLE)',
-      'Unit Name': 'TAB',
+      'Code': 'L0101249',
+      'Name': '(วันซ์ ไดอะไลซ์) once DIALYZE 400g',
+      'Package': 'CAN',
+      'Standard': '1 CAN / CAN',
+      'Unit': 'CAN',
+      'Barcode': '8852629000334',
+      'MEDICINE TYPE': 'นมและอาหารทางการแพทย์',
+      'Item Type': '33',
+      'Exp': '99991231',
     },
     {
-      'MEDICINE TYPE': 'ยาแคปซูล',
-      'รูปภาพ': '',
-      'BARCODE สินค้าผู้ต้องฯ': '8851000100201',
-      'Code': 'AA00000305',
-      'Name': 'AMOXICILLIN 500 mg CAPSULE',
-      'Unit Name': 'CAP',
-    },
-    {
-      'MEDICINE TYPE': 'ยาน้ำ',
-      'รูปภาพ': '',
-      'BARCODE สินค้าผู้ต้องฯ': '8851000200302',
-      'Code': 'SY00000114',
-      'Name': 'PARACETAMOL SYRUP 120 mg/5 ml (60 ml)',
-      'Unit Name': 'BOT',
+      'Code': 'MS00000101',
+      'Name': 'DISPOSABLE SYRINGE 5 ml WITH NEEDLE',
+      'Package': 'BOX',
+      'Standard': '100 PCS / BOX',
+      'Unit': 'PCS',
+      'Barcode': '8859000100501',
+      'MEDICINE TYPE': 'เวชภัณฑ์',
+      'Item Type': '66',
+      'Exp': '99991231',
     },
   ];
 
   const ws = XLSX.utils.json_to_sheet(sampleData);
   const wb = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(wb, ws, 'MedicineMaster');
-  XLSX.writeFile(wb, 'Medicine_MasterData_Template.xlsx');
+  XLSX.writeFile(wb, 'Medicine_Supply_MasterData_Template.xlsx');
 };
 
 /**
@@ -241,12 +390,15 @@ export const exportMasterDataToExcel = (items: MasterItem[]) => {
   }
 
   const exportRows = items.map((item) => ({
-    'MEDICINE TYPE': item.medicineType || '',
-    'รูปภาพ': item.imageUrl || '',
-    'BARCODE สินค้าผู้ต้องฯ': item.barcode || '',
     'Code': item.itemCode || '',
     'Name': item.itemName || '',
-    'Unit Name': item.unitName || '',
+    'Package': item.packageUnit || '',
+    'Standard': item.standardPack || '',
+    'Unit': item.unitName || '',
+    'Barcode': item.barcode || '',
+    'MEDICINE TYPE': item.medicineType || '',
+    'Item Type': item.itemType || '',
+    'Exp': item.expiryDate || '',
     'จำนวนล่าสุด': item.lastScannedQty !== undefined ? item.lastScannedQty : '',
     'ผู้บันทึกล่าสุด': item.lastVerifiedBy || '',
     'หมายเหตุล่าสุด': item.lastComment || '',
@@ -263,34 +415,93 @@ export const exportMasterDataToExcel = (items: MasterItem[]) => {
 };
 
 /**
- * 2. Export ประวัติการสแกนตรวจสอบ (Scan History Logs) ออกเป็นไฟล์ Excel
+ * 2. Export ประวัติการสแกนตรวจสอบ (Scan History Logs) ออกเป็นไฟล์ Excel (.xlsx)
  */
-export const exportScanHistoryToExcel = (logs: any[]) => {
+export const exportScanHistoryToExcel = (
+  logs: ScanVerificationResult[],
+  masterItems: MasterItem[] = []
+): boolean => {
   if (!logs || logs.length === 0) {
     alert('ไม่มีประวัติการสแกนสำหรับส่งออก');
-    return;
+    return false;
   }
 
-  const exportRows = logs.map((log) => ({
-    'Time Stamp (เวลาบันทึก)': log.savedAt || log.scanTimestamp || '',
-    'BARCODE': log.scannedCode || '',
-    'Code (รหัสยา)': log.item?.itemCode || '',
-    'Name (ชื่อยา / สินค้า)': log.item?.itemName || (log.found ? '' : 'ไม่พบใน Supabase'),
-    'ชนิดยา (Medicine Type)': log.item?.medicineType || '',
-    'จำนวน': log.quantity !== undefined ? log.quantity : 1,
-    'หน่วยนับ (Unit)': log.item?.unitName || '',
-    'คอมเมนต์ / หมายเหตุ': log.comment || '',
-    'ผู้บันทึก (Verified By)': log.verifiedBy || '',
-    'สถานะการตรวจ': log.found ? 'MATCHED' : 'NOT FOUND',
-  }));
+  // สร้าง Map เพื่อดึงหน่วยนับ (Unit Name) ให้ครบแม้ดึงประวัติมาจาก Supabase
+  const unitLookup = new Map<string, string>();
+  masterItems.forEach((m) => {
+    if (m.unitName) {
+      if (m.barcode) unitLookup.set(m.barcode.trim().toLowerCase(), m.unitName);
+      if (m.itemCode) unitLookup.set(m.itemCode.trim().toLowerCase(), m.unitName);
+    }
+  });
+
+  const exportRows = logs.map((log, index) => {
+    const unitName =
+      log.item?.unitName ||
+      unitLookup.get((log.scannedCode || '').trim().toLowerCase()) ||
+      unitLookup.get((log.item?.itemCode || '').trim().toLowerCase()) ||
+      '';
+
+    return {
+      'ลำดับ': index + 1,
+      'Time Stamp (เวลาบันทึก)': log.savedAt || log.scanTimestamp || '',
+      'BARCODE': log.scannedCode || '',
+      'Code (รหัส)': log.item?.itemCode || '',
+      'Name (ชื่อยา / เวชภัณฑ์)': log.item?.itemName || (log.found ? '' : 'ไม่พบใน Supabase'),
+      'ประเภท (Type)': log.item?.medicineType || '',
+      'จำนวนที่นับ (Physical)': log.quantity !== undefined ? log.quantity : 1,
+      'หน่วยนับ (Unit)': unitName,
+      'ยอดในระบบหลัก (System)': log.systemStockQty !== undefined ? log.systemStockQty : '-',
+      'ผลต่าง (Diff)':
+        log.diffQty !== undefined
+          ? log.diffQty > 0
+            ? `+${log.diffQty}`
+            : log.diffQty
+          : '-',
+      'ผู้บันทึก (Verified By)': log.verifiedBy || '',
+      'คอมเมนต์ / หมายเหตุ': log.comment || '',
+      'สถานะการตรวจ': log.found ? 'MATCHED' : 'NOT FOUND',
+    };
+  });
 
   const ws = XLSX.utils.json_to_sheet(exportRows);
+  ws['!cols'] = [
+    { wch: 7 },  // ลำดับ
+    { wch: 24 }, // Time Stamp
+    { wch: 18 }, // BARCODE
+    { wch: 16 }, // Code
+    { wch: 38 }, // Name
+    { wch: 16 }, // ประเภท
+    { wch: 16 }, // จำนวนที่นับ
+    { wch: 12 }, // หน่วยนับ
+    { wch: 16 }, // ยอดในระบบหลัก
+    { wch: 12 }, // ผลต่าง
+    { wch: 24 }, // ผู้บันทึก
+    { wch: 28 }, // คอมเมนต์
+    { wch: 14 }, // สถานะ
+  ];
+
   const wb = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(wb, ws, 'ScanHistory');
 
   const now = new Date();
   const dateStr = now.toISOString().split('T')[0];
-  XLSX.writeFile(wb, `Scan_Audit_Logs_${dateStr}.xlsx`);
+  const fileName = `Scan_Audit_Logs_${dateStr}.xlsx`;
+
+  // ใช้ Blob download เพื่อให้ดาวน์โหลดได้เสถียรทั้งบน PC, iPad Safari และมือถือ
+  const wbout = XLSX.write(wb, { bookType: 'xlsx', type: 'array' });
+  const blob = new Blob([wbout], {
+    type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = fileName;
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  return true;
 };
 
 /**
@@ -548,9 +759,9 @@ export const exportReconciliationReportToExcel = (items: MasterItem[]) => {
 
     return {
       'BARCODE': item.barcode || '',
-      'Code (รหัสยา)': item.itemCode || '',
-      'Name (ชื่อยา)': item.itemName || '',
-      'ชนิดยา': item.medicineType || '',
+      'Code (รหัส)': item.itemCode || '',
+      'Name (ชื่อยา / เวชภัณฑ์)': item.itemName || '',
+      'ประเภท (Type)': item.medicineType || '',
       'ยอดในระบบหลัก (System)': systemQty !== null ? systemQty : '-',
       'ยอดนับจริง (Physical)': physicalQty !== null ? physicalQty : '-',
       'ผลต่าง (Diff)': diff !== null ? (diff > 0 ? `+${diff}` : diff) : '-',
@@ -569,4 +780,94 @@ export const exportReconciliationReportToExcel = (items: MasterItem[]) => {
   const now = new Date();
   const dateStr = now.toISOString().split('T')[0];
   XLSX.writeFile(wb, `Stock_Reconciliation_Report_${dateStr}.xlsx`);
+};
+
+/**
+ * 6. Export เฉพาะรายการที่มียอดจากระบบหลัก (Main System Stock) ออกเป็นไฟล์ Excel
+ */
+export const exportMainSystemStockToExcel = (items: MasterItem[]) => {
+  const mainItems = items.filter((i) => i.systemStockQty !== undefined);
+  if (mainItems.length === 0) {
+    alert('ยังไม่มีรายการยอดจากระบบหลักสำหรับส่งออก');
+    return;
+  }
+
+  const exportRows = mainItems.map((item) => ({
+    'Code (รหัส)': item.itemCode || '',
+    'BARCODE': item.barcode || '',
+    'Name (ชื่อยา / เวชภัณฑ์)': item.itemName || '',
+    'ประเภท (Type)': item.medicineType || '',
+    'ยอดในระบบหลัก (Main System)': item.systemStockQty ?? 0,
+    'Unit Name (หน่วยนับ)': item.unitName || '',
+    'อัปเดตล่าสุดเมื่อ': item.systemStockUpdatedAt
+      ? new Date(item.systemStockUpdatedAt).toLocaleString('th-TH')
+      : '-',
+  }));
+
+  const ws = XLSX.utils.json_to_sheet(exportRows);
+  const wb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb, ws, 'MainSystemStock');
+
+  const now = new Date();
+  const dateStr = now.toISOString().split('T')[0];
+  XLSX.writeFile(wb, `Main_System_Stock_${dateStr}.xlsx`);
+};
+
+/**
+ * 7. Export รายการที่ซ้ำ / ปรับแก้บาร์โค้ด / ถูกข้าม ระหว่างการ Import Excel Master Data
+ */
+export const exportImportIssuesToExcel = (
+  issues: ImportIssueRow[],
+  sourceFileName: string = 'MasterData'
+) => {
+  if (!issues || issues.length === 0) return;
+
+  const categoryLabels: Record<ImportIssueRow['category'], string> = {
+    SKIPPED_BLANK: 'ข้าม (ไม่มีรหัส Code)',
+    SHARED_BARCODE: 'บาร์โค้ดใช้ร่วมกับ Code อื่น (นำเข้าครบทั้งคู่ตามจริง)',
+    DUPLICATE_CODE_MERGED: 'รหัส Code ซ้ำในไฟล์ Excel (ยุบรวมเหลือ 1 แถว)',
+  };
+
+  const exportRows = issues.map((row, idx) => ({
+    'ลำดับ': idx + 1,
+    'แถวใน Excel': row.excelRow > 0 ? row.excelRow : '-',
+    'ประเภทเหตุการณ์': categoryLabels[row.category] || row.category,
+    'Code (รหัสยา/เวชภัณฑ์)': row.itemCode || '-',
+    'Barcode เดิมในไฟล์': row.originalBarcode || '-',
+    'Barcode ที่บันทึกจริง': row.assignedBarcode || '-',
+    'Name (ชื่อยา/เวชภัณฑ์)': row.itemName || '-',
+    'รายละเอียด / สาเหตุ': row.reason,
+  }));
+
+  const ws = XLSX.utils.json_to_sheet(exportRows);
+  ws['!cols'] = [
+    { wch: 8 },
+    { wch: 13 },
+    { wch: 46 },
+    { wch: 18 },
+    { wch: 20 },
+    { wch: 20 },
+    { wch: 45 },
+    { wch: 55 },
+  ];
+
+  const wb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb, ws, 'ImportReport');
+
+  const baseName = sourceFileName.replace(/\.[^.]+$/, '');
+  const dateStr = new Date().toISOString().split('T')[0];
+  const fileName = `Import_Report_${baseName}_${dateStr}.xlsx`;
+
+  const wbout = XLSX.write(wb, { bookType: 'xlsx', type: 'array' });
+  const blob = new Blob([wbout], {
+    type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = fileName;
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
 };

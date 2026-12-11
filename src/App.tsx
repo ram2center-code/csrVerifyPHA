@@ -43,12 +43,15 @@ import AssessmentRoundedIcon from '@mui/icons-material/AssessmentRounded';
 import LogoutRoundedIcon from '@mui/icons-material/LogoutRounded';
 import AccountCircleRoundedIcon from '@mui/icons-material/AccountCircleRounded';
 import ManageAccountsRoundedIcon from '@mui/icons-material/ManageAccountsRounded';
+import Inventory2RoundedIcon from '@mui/icons-material/Inventory2Rounded';
+import RefreshRoundedIcon from '@mui/icons-material/RefreshRounded';
 
 import { theme } from './theme';
 import type { MasterItem, ScanVerificationResult, EmployeeUser } from './types';
 import { IPadScanner } from './components/IPadScanner';
 import { MasterDataView } from './components/MasterDataView';
 import { StockReconciliationView } from './components/StockReconciliationView';
+import { MainSystemStockView } from './components/MainSystemStockView';
 import { UserManagementView } from './components/UserManagementView';
 import { LoginScreen } from './components/LoginScreen';
 import {
@@ -61,7 +64,7 @@ import { exportScanHistoryToExcel } from './utils/excelParser';
 
 const drawerWidth = 260;
 
-type MenuTab = 'scan' | 'reconcile' | 'master' | 'history' | 'users';
+type MenuTab = 'scan' | 'reconcile' | 'main_stock' | 'master' | 'history' | 'users';
 
 export default function App() {
   const [mobileOpen, setMobileOpen] = useState(false);
@@ -253,6 +256,12 @@ export default function App() {
       label: 'Stock Reconciliation',
       icon: <AssessmentRoundedIcon />,
       desc: 'เทียบยอดระบบหลัก vs นับจริง',
+    },
+    {
+      id: 'main_stock' as MenuTab,
+      label: 'Main System Stock',
+      icon: <Inventory2RoundedIcon />,
+      desc: 'ดูรายการและยอดจากระบบหลัก',
     },
     {
       id: 'master' as MenuTab,
@@ -458,7 +467,7 @@ export default function App() {
                   fontSize: { sm: '1rem', md: '1.2rem' }
                 }}
               >
-                Medicine Barcode Verification
+                Medicine & Supply Verification
               </Typography>
               <Typography
                 variant="subtitle2"
@@ -469,7 +478,7 @@ export default function App() {
                   fontSize: '0.95rem'
                 }}
               >
-                Medicine Verify
+                CSTD Verify
               </Typography>
             </Box>
 
@@ -657,7 +666,15 @@ export default function App() {
                           variant="outlined"
                           color="success"
                           startIcon={<FileDownloadRoundedIcon />}
-                          onClick={() => exportScanHistoryToExcel(scanHistory)}
+                          onClick={() => {
+                            if (exportScanHistoryToExcel(scanHistory, masterItems)) {
+                              setToast({
+                                open: true,
+                                message: `ส่งออกประวัติการสแกน ${scanHistory.length} รายการเป็น Excel เรียบร้อยแล้ว`,
+                                severity: 'success',
+                              });
+                            }
+                          }}
                           sx={{ borderRadius: 1.5, fontWeight: 700 }}
                         >
                           Export Excel
@@ -678,8 +695,8 @@ export default function App() {
                           <TableRow>
                             <TableCell sx={{ fontWeight: 700, bgcolor: '#f8fafc' }}>Time Stamp (เวลาบันทึก)</TableCell>
                             <TableCell sx={{ fontWeight: 700, bgcolor: '#f8fafc' }}>BARCODE</TableCell>
-                            <TableCell sx={{ fontWeight: 700, bgcolor: '#f8fafc' }}>Code (รหัสยา)</TableCell>
-                            <TableCell sx={{ fontWeight: 700, bgcolor: '#f8fafc' }}>Name (ชื่อยา / สินค้า)</TableCell>
+                            <TableCell sx={{ fontWeight: 700, bgcolor: '#f8fafc' }}>Code (รหัส)</TableCell>
+                            <TableCell sx={{ fontWeight: 700, bgcolor: '#f8fafc' }}>Name (ชื่อยา / เวชภัณฑ์)</TableCell>
                             <TableCell align="center" sx={{ fontWeight: 700, bgcolor: '#f8fafc' }}>จำนวน</TableCell>
                             <TableCell sx={{ fontWeight: 700, bgcolor: '#f8fafc' }}>ผู้บันทึก</TableCell>
                             <TableCell sx={{ fontWeight: 700, bgcolor: '#f8fafc' }}>คอมเมนต์ / หมายเหตุ</TableCell>
@@ -746,6 +763,16 @@ export default function App() {
               />
             )}
 
+            {/* TAB 2.5: MAIN SYSTEM STOCK */}
+            {currentTab === 'main_stock' && (
+              <MainSystemStockView
+                masterItems={masterItems}
+                onRefreshData={loadDataFromSupabase}
+                isLoading={loadingMaster}
+                currentUser={currentUser}
+              />
+            )}
+
             {/* TAB 3: SUPABASE MASTER DATA */}
             {currentTab === 'master' && (
               <MasterDataView
@@ -771,7 +798,10 @@ export default function App() {
                   sx={{
                     display: 'flex',
                     justifyContent: 'space-between',
-                    alignItems: 'center',
+                    alignItems: { xs: 'flex-start', sm: 'center' },
+                    flexDirection: { xs: 'column', sm: 'row' },
+                    flexWrap: 'wrap',
+                    gap: 2,
                     mb: 3,
                   }}
                 >
@@ -780,26 +810,43 @@ export default function App() {
                       Scan Verification Audit Logs
                     </Typography>
                     <Typography variant="body2" color="text.secondary">
-                      ประวัติการยิง Barcode สินค้าเปรียบเทียบกับข้อมูลบน Supabase Database ทั้งหมด
+                      ประวัติการยิง Barcode สินค้าเปรียบเทียบกับข้อมูลบน Supabase Database ทั้งหมด ({scanHistory.length} รายการ)
                     </Typography>
                   </Box>
 
                   <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.5, flexWrap: 'wrap' }}>
-                    {scanHistory.length > 0 && (
-                      <Button
-                        variant="contained"
-                        color="success"
-                        startIcon={<FileDownloadRoundedIcon />}
-                        onClick={() => exportScanHistoryToExcel(scanHistory)}
-                        sx={{
-                          borderRadius: 1.5,
-                          fontWeight: 700,
-                          boxShadow: '0 4px 14px rgba(16, 185, 129, 0.25)',
-                        }}
-                      >
-                        Export ประวัติการสแกนเป็น Excel
-                      </Button>
-                    )}
+                    <Button
+                      variant="contained"
+                      color="success"
+                      startIcon={<FileDownloadRoundedIcon />}
+                      disabled={scanHistory.length === 0}
+                      onClick={() => {
+                        if (exportScanHistoryToExcel(scanHistory, masterItems)) {
+                          setToast({
+                            open: true,
+                            message: `ส่งออกประวัติการสแกน ${scanHistory.length} รายการเป็นไฟล์ Excel เรียบร้อยแล้ว`,
+                            severity: 'success',
+                          });
+                        }
+                      }}
+                      sx={{
+                        borderRadius: 1.5,
+                        fontWeight: 700,
+                        boxShadow: '0 4px 14px rgba(16, 185, 129, 0.25)',
+                      }}
+                    >
+                      Export ประวัติการสแกนเป็น Excel ({scanHistory.length})
+                    </Button>
+
+                    <Button
+                      variant="outlined"
+                      startIcon={<RefreshRoundedIcon />}
+                      onClick={loadDataFromSupabase}
+                      disabled={loadingMaster}
+                      sx={{ borderRadius: 1.5 }}
+                    >
+                      รีเฟรช
+                    </Button>
 
                     {(scanHistory.length > 0 || masterItems.some((m) => m.lastScannedQty !== undefined)) && (
                       <Button
@@ -821,8 +868,8 @@ export default function App() {
                       <TableRow>
                         <TableCell sx={{ fontWeight: 700, bgcolor: '#f8fafc' }}>Time Stamp (เวลาบันทึก)</TableCell>
                         <TableCell sx={{ fontWeight: 700, bgcolor: '#f8fafc' }}>BARCODE ที่สแกน</TableCell>
-                        <TableCell sx={{ fontWeight: 700, bgcolor: '#f8fafc' }}>Code (รหัสยา)</TableCell>
-                        <TableCell sx={{ fontWeight: 700, bgcolor: '#f8fafc' }}>Name (ชื่อยา / สินค้า)</TableCell>
+                        <TableCell sx={{ fontWeight: 700, bgcolor: '#f8fafc' }}>Code (รหัส)</TableCell>
+                        <TableCell sx={{ fontWeight: 700, bgcolor: '#f8fafc' }}>Name (ชื่อยา / เวชภัณฑ์)</TableCell>
                         <TableCell align="center" sx={{ fontWeight: 700, bgcolor: '#f8fafc' }}>จำนวน</TableCell>
                         <TableCell sx={{ fontWeight: 700, bgcolor: '#f8fafc' }}>ผู้บันทึก</TableCell>
                         <TableCell sx={{ fontWeight: 700, bgcolor: '#f8fafc' }}>คอมเมนต์ / หมายเหตุ</TableCell>

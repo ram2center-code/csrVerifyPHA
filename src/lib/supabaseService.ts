@@ -1,5 +1,11 @@
 import { supabase, isSupabaseConfigured } from './supabaseClient';
-import type { MasterItem, SystemStockImportItem, EmployeeUser, ScanVerificationResult } from '../types';
+import type {
+  MasterItem,
+  SystemStockImportItem,
+  EmployeeUser,
+  ScanVerificationResult,
+  ImportIssueRow,
+} from '../types';
 
 export const TABLE_NAME = 'medicine_master';
 export const EMPLOYEES_TABLE = 'employees';
@@ -108,13 +114,17 @@ export const queryBarcodeFromSupabase = async (code: string): Promise<MasterItem
     .from(TABLE_NAME)
     .select('*')
     .or(`barcode.eq.${clean},item_code.eq.${clean}`)
-    .limit(1);
+    .limit(10);
 
   if (error || !data || data.length === 0) {
     return null;
   }
 
-  const row = data[0];
+  // หากมีหลาย Code ที่ใช้บาร์โค้ดเดียวกัน ให้เลือกรายการที่ตรง item_code ก่อน หรือเลือกรายการที่ใช้งานอยู่ (ไม่ใช่ *งดสั่ง*)
+  const row =
+    data.find((r: any) => String(r.item_code || '').toLowerCase() === clean.toLowerCase()) ||
+    data.find((r: any) => !isDiscontinuedItemName(r.item_name)) ||
+    data[0];
 
   // ค้นหาจำนวนล่าสุดที่เคยบันทึกไว้ใน scan_audit_logs
   const lastScan = await fetchLastScanHistory(row.barcode || row.item_code || clean);
@@ -126,6 +136,10 @@ export const queryBarcodeFromSupabase = async (code: string): Promise<MasterItem
     itemCode: row.item_code || '',
     itemName: row.item_name || '',
     unitName: row.unit_name || '',
+    packageUnit: row.package_unit || '',
+    standardPack: row.standard_pack || '',
+    itemType: row.item_type || '',
+    expiryDate: row.expiry_date || '',
     imageUrl: row.image_url || '',
     department: row.department || '',
     status: row.status || 'available',
@@ -141,30 +155,43 @@ export const queryBarcodeFromSupabase = async (code: string): Promise<MasterItem
 };
 
 /**
- * ดึงข้อมูล Master Data ยาทั้งหมดจาก Supabase
+ * ดึงข้อมูล Master Data ยาและเวชภัณฑ์ทั้งหมดจาก Supabase (รองรับเกิน 1,000 รายการด้วย Pagination)
  */
 export const fetchMasterItemsFromSupabase = async (): Promise<MasterItem[]> => {
   if (!isSupabaseConfigured) {
     throw new Error('ยังไม่ได้ตั้งค่า VITE_SUPABASE_URL และ VITE_SUPABASE_ANON_KEY ในไฟล์ .env');
   }
 
-  const { data, error } = await supabase
-    .from(TABLE_NAME)
-    .select('*')
-    .order('created_at', { ascending: false });
+  const allRows: any[] = [];
+  const PAGE_SIZE = 1000;
+  let from = 0;
 
-  if (error) {
-    throw new Error(`เกิดข้อผิดพลาดในการดึงข้อมูลจาก Supabase: ${error.message}`);
+  while (true) {
+    const { data, error } = await supabase
+      .from(TABLE_NAME)
+      .select('*')
+      .order('created_at', { ascending: false })
+      .order('id', { ascending: false })
+      .range(from, from + PAGE_SIZE - 1);
+
+    if (error) {
+      throw new Error(`เกิดข้อผิดพลาดในการดึงข้อมูลจาก Supabase: ${error.message}`);
+    }
+
+    if (!data || data.length === 0) break;
+    allRows.push(...data);
+    if (data.length < PAGE_SIZE) break;
+    from += PAGE_SIZE;
   }
 
-  if (!data) return [];
+  if (allRows.length === 0) return [];
 
   // ดึงยอดประวัติสแกนล่าสุดของทุกรายการพร้อมกัน
   const { data: latestLogs } = await supabase
     .from('scan_audit_logs')
     .select('scanned_code, item_code, quantity, saved_at, comment, verified_by')
     .order('saved_at', { ascending: false })
-    .limit(500);
+    .limit(2000);
 
   const logMap = new Map<string, { qty: number; savedAt: string; comment?: string; verifiedBy?: string }>();
   if (latestLogs) {
@@ -190,8 +217,8 @@ export const fetchMasterItemsFromSupabase = async (): Promise<MasterItem[]> => {
     }
   }
 
-  return data.map((row: any) => {
-    const scanInfo = logMap.get(row.barcode) || logMap.get(row.item_code);
+  return allRows.map((row: any) => {
+    const scanInfo = (row.barcode ? logMap.get(row.barcode) : undefined) || logMap.get(row.item_code);
     return {
       id: String(row.id),
       medicineType: row.medicine_type || '',
@@ -199,6 +226,10 @@ export const fetchMasterItemsFromSupabase = async (): Promise<MasterItem[]> => {
       itemCode: row.item_code || '',
       itemName: row.item_name || '',
       unitName: row.unit_name || '',
+      packageUnit: row.package_unit || '',
+      standardPack: row.standard_pack || '',
+      itemType: row.item_type || '',
+      expiryDate: row.expiry_date || '',
       imageUrl: row.image_url || '',
       department: row.department || '',
       status: row.status || 'available',
@@ -217,7 +248,7 @@ export const fetchMasterItemsFromSupabase = async (): Promise<MasterItem[]> => {
 /**
  * ดึงประวัติการสแกนทั้งหมดจากตาราง scan_audit_logs บน Supabase
  */
-export const fetchScanHistoryFromSupabase = async (limit: number = 500): Promise<ScanVerificationResult[]> => {
+export const fetchScanHistoryFromSupabase = async (limit: number = 2000): Promise<ScanVerificationResult[]> => {
   if (!isSupabaseConfigured) return [];
 
   const { data, error } = await supabase
@@ -314,64 +345,325 @@ export const clearSupabaseMasterTable = async (): Promise<void> => {
 };
 
 /**
+ * แก้ไขข้อมูลรายการยา/เวชภัณฑ์รายตัวบน Supabase (เช่น แก้ไขหรือล้าง Barcode เป็นว่าง)
+ */
+export const updateMasterItemInSupabase = async (
+  itemId: string,
+  payload: {
+    barcode: string | null;
+    itemName: string;
+    medicineType: string;
+    unitName: string;
+    packageUnit?: string;
+    standardPack?: string;
+    expiryDate?: string;
+  }
+): Promise<void> => {
+  if (!isSupabaseConfigured) {
+    throw new Error('ยังไม่ได้ตั้งค่า Supabase ในไฟล์ .env');
+  }
+
+  const cleanBarcode = (payload.barcode || '').trim() || null;
+  const fullUpdate = {
+    barcode: cleanBarcode,
+    item_name: payload.itemName.trim() || 'ไม่ระบุชื่อ',
+    medicine_type: payload.medicineType.trim(),
+    unit_name: payload.unitName.trim(),
+    package_unit: (payload.packageUnit || '').trim() || null,
+    standard_pack: (payload.standardPack || '').trim() || null,
+    expiry_date: (payload.expiryDate || '').trim() || null,
+    updated_at: new Date().toISOString(),
+  };
+
+  let { error } = await supabase
+    .from(TABLE_NAME)
+    .update(fullUpdate)
+    .eq('id', itemId);
+
+  // Fallback หากตารางยังไม่มีคอลัมน์ package_unit / standard_pack / expiry_date
+  if (
+    error &&
+    (error.code === 'PGRST204' ||
+      error.message.includes('schema cache') ||
+      (error.message.includes('column') && !error.message.includes('not-null')))
+  ) {
+    const { package_unit, standard_pack, expiry_date, ...coreUpdate } = fullUpdate;
+    void package_unit;
+    void standard_pack;
+    void expiry_date;
+    const retry = await supabase.from(TABLE_NAME).update(coreUpdate).eq('id', itemId);
+    error = retry.error;
+  }
+
+  if (error) {
+    const msgLower = error.message.toLowerCase();
+    if (msgLower.includes('violates not-null constraint') || msgLower.includes('medicine_master_barcode_key')) {
+      throw new Error(
+        'ไม่สามารถบันทึก Barcode ว่าง/ซ้ำได้ เนื่องจากตารางบน Supabase ยังไม่ปลดข้อจำกัด NOT NULL / UNIQUE บนคอลัมน์ barcode (กรุณารันคำสั่ง SQL ปรับโครงสร้างใน Supabase SQL Editor)'
+      );
+    }
+    throw new Error(`บันทึกการแก้ไขไม่สำเร็จ: ${error.message}`);
+  }
+};
+
+export const SUPABASE_BARCODE_NULLABLE_MIGRATION_SQL = `ALTER TABLE public.medicine_master DROP CONSTRAINT IF EXISTS medicine_master_barcode_key;
+ALTER TABLE public.medicine_master ALTER COLUMN barcode DROP NOT NULL;
+DELETE FROM public.medicine_master a
+USING public.medicine_master b
+WHERE a.id < b.id AND a.item_code = b.item_code;
+DO $$
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_constraint WHERE conname = 'medicine_master_item_code_key'
+  ) THEN
+    ALTER TABLE public.medicine_master ADD CONSTRAINT medicine_master_item_code_key UNIQUE (item_code);
+  END IF;
+END $$;`;
+
+export interface MasterUploadRecord {
+  barcode: string | null;
+  item_code: string;
+  item_name: string;
+  medicine_type: string;
+  unit_name: string;
+  package_unit: string | null;
+  standard_pack: string | null;
+  item_type: string | null;
+  expiry_date: string | null;
+  image_url: string;
+  status: string;
+}
+
+export interface PreviewMasterUploadRow {
+  excelRow: number;
+  record: MasterUploadRecord;
+  barcodeNote: 'normal' | 'empty' | 'shared_barcode';
+}
+
+export interface PreparedMasterUploadPlan {
+  previewRows: PreviewMasterUploadRow[];
+  uniqueRecords: MasterUploadRecord[];
+  mergedDuplicates: ImportIssueRow[];
+  sharedBarcodes: ImportIssueRow[];
+}
+
+export interface BulkUploadResult {
+  successCount: number;
+  uniqueCount: number;
+  errors: string[];
+  needsSchemaMigration?: boolean;
+  mergedDuplicates: ImportIssueRow[];
+  sharedBarcodes: ImportIssueRow[];
+}
+
+const isDiscontinuedItemName = (name?: string): boolean => {
+  const s = (name || '').toLowerCase();
+  return s.includes('งดสั่ง') || s.includes('ยกเลิก') || s.includes('discontinue') || s.includes('inactive');
+};
+
+/**
+ * เตรียมแผนการอัปโหลดและคัดแยกข้อมูลล่วงหน้า (ใช้ร่วมกันทั้งหน้าพรีวิวและตอนอัปโหลดจริง)
+ * - ใช้ item_code (Code) เป็นคีย์หลักในการแยกแต่ละรายการ
+ * - ช่อง barcode เก็บตามจริง: หากไม่มีให้ปล่อยเป็น null (ไม่เอา Code มาใส่แทน)
+ * - หากหลาย Code มี barcode เดียวกัน เก็บไว้ครบทุก Code โดยไม่แก้ค่า barcode
+ */
+export const prepareMasterUploadPlan = (items: MasterItem[]): PreparedMasterUploadPlan => {
+  const buildRecord = (item: MasterItem, itemCode: string, cleanBarcode: string): MasterUploadRecord => ({
+    barcode: cleanBarcode || null,
+    item_code: itemCode,
+    item_name: String(item.itemName || 'ไม่ระบุชื่อ').trim(),
+    medicine_type: String(item.medicineType || '').trim(),
+    unit_name: String(item.unitName || '').trim(),
+    package_unit: String(item.packageUnit || '').trim() || null,
+    standard_pack: String(item.standardPack || '').trim() || null,
+    item_type: String(item.itemType || '').trim() || null,
+    expiry_date: String(item.expiryDate || '').trim() || null,
+    image_url: String(item.imageUrl || '').trim(),
+    status: item.status || 'available',
+  });
+
+  const uniqueCodeMap = new Map<string, PreviewMasterUploadRow>();
+  const mergedDuplicates: ImportIssueRow[] = [];
+
+  for (const item of items) {
+    const itemCode = String(item.itemCode || '').trim();
+    const cleanBarcode = String(item.barcode || '').trim();
+    const excelRow = item.excelRowNumber || 0;
+    if (!itemCode) continue;
+
+    const codeKey = itemCode.toLowerCase();
+    const existing = uniqueCodeMap.get(codeKey);
+
+    if (!existing) {
+      uniqueCodeMap.set(codeKey, {
+        record: buildRecord(item, itemCode, cleanBarcode),
+        excelRow,
+        barcodeNote: cleanBarcode ? 'normal' : 'empty',
+      });
+      continue;
+    }
+
+    // รหัส Code ซ้ำกันในไฟล์ Excel -> ยุบรวมเหลือ 1 รายการ โดยเก็บค่าที่ไม่ว่างไว้ครบที่สุด
+    const incoming = buildRecord(item, itemCode, cleanBarcode);
+    const mergedBarcode = incoming.barcode || existing.record.barcode;
+
+    uniqueCodeMap.set(codeKey, {
+      record: {
+        ...existing.record,
+        ...incoming,
+        barcode: mergedBarcode,
+        medicine_type: incoming.medicine_type || existing.record.medicine_type,
+        unit_name: incoming.unit_name || existing.record.unit_name,
+        package_unit: incoming.package_unit || existing.record.package_unit,
+        standard_pack: incoming.standard_pack || existing.record.standard_pack,
+        item_type: incoming.item_type || existing.record.item_type,
+        expiry_date: incoming.expiry_date || existing.record.expiry_date,
+        image_url: incoming.image_url || existing.record.image_url,
+      },
+      excelRow: existing.excelRow,
+      barcodeNote: mergedBarcode ? 'normal' : 'empty',
+    });
+
+    mergedDuplicates.push({
+      excelRow,
+      category: 'DUPLICATE_CODE_MERGED',
+      itemCode,
+      originalBarcode: cleanBarcode,
+      assignedBarcode: mergedBarcode || '',
+      itemName: item.itemName || 'ไม่ระบุชื่อ',
+      reason: `รหัส Code (${itemCode}) ซ้ำกับแถวที่ ${existing.excelRow || '-'} ในไฟล์ Excel (ยุบรวมเหลือ 1 รายการ)`,
+    });
+  }
+
+  // ตรวจสอบว่ามี Barcode ใดที่ถูกใช้ร่วมกันในหลาย Code เพื่อแจ้งเตือนให้ผู้ใช้ทราบ (โดยไม่เปลี่ยนค่า Barcode)
+  const previewRows = Array.from(uniqueCodeMap.values());
+  const barcodeUsageMap = new Map<string, PreviewMasterUploadRow[]>();
+  for (const row of previewRows) {
+    if (!row.record.barcode) continue;
+    const bKey = row.record.barcode.toLowerCase();
+    const list = barcodeUsageMap.get(bKey) || [];
+    list.push(row);
+    barcodeUsageMap.set(bKey, list);
+  }
+
+  const sharedBarcodes: ImportIssueRow[] = [];
+  for (const group of barcodeUsageMap.values()) {
+    if (group.length <= 1) continue;
+    const allCodes = group.map((g) => g.record.item_code).join(', ');
+    for (const row of group) {
+      row.barcodeNote = 'shared_barcode';
+      sharedBarcodes.push({
+        excelRow: row.excelRow,
+        category: 'SHARED_BARCODE',
+        itemCode: row.record.item_code,
+        originalBarcode: row.record.barcode || '',
+        assignedBarcode: row.record.barcode || '',
+        itemName: row.record.item_name,
+        reason: `บาร์โค้ดนี้ใช้ร่วมกันใน ${group.length} รหัส (${allCodes}) — นำเข้าครบทุกรายการตามจริง`,
+      });
+    }
+  }
+
+  const uniqueRecords = previewRows.map((entry) => entry.record);
+
+  return {
+    previewRows,
+    uniqueRecords,
+    mergedDuplicates,
+    sharedBarcodes,
+  };
+};
+
+/**
  * Bulk Upsert ข้อมูลจาก Excel เข้า Supabase โดยตรง (Direct Upload)
- * พร้อมระบบ Deduplicate กำจัดบาร์โค้ดที่ซ้ำกันในไฟล์ Excel ก่อนส่งเข้าฐานข้อมูล
+ * ใช้ item_code เป็นคีย์หลักในการ Upsert เพื่อให้ช่อง barcode ปล่อยว่างได้และใช้ร่วมกันได้ตามจริง
  */
 export const bulkUploadToSupabase = async (
   items: MasterItem[],
   onProgress?: (progressPercent: number) => void
-): Promise<{ successCount: number; errors: string[] }> => {
+): Promise<BulkUploadResult> => {
   if (!isSupabaseConfigured) {
     throw new Error('กรุณาระบุ URL และ Anon Key ในไฟล์ .env ก่อนทำการ Upload ขึ้น Supabase');
   }
 
-  const uniqueBarcodeMap = new Map<string, any>();
-
-  for (const item of items) {
-    const rawBarcode = String(item.barcode || '').trim();
-    if (!rawBarcode) continue;
-
-    uniqueBarcodeMap.set(rawBarcode, {
-      barcode: rawBarcode,
-      item_code: String(item.itemCode || rawBarcode).trim(),
-      item_name: String(item.itemName || 'ไม่ระบุชื่อ').trim(),
-      medicine_type: String(item.medicineType || '').trim(),
-      unit_name: String(item.unitName || '').trim(),
-      image_url: String(item.imageUrl || '').trim(),
-      status: item.status || 'available',
-    });
-  }
-
-  const uniqueRecords = Array.from(uniqueBarcodeMap.values());
+  const { uniqueRecords, mergedDuplicates, sharedBarcodes } = prepareMasterUploadPlan(items);
 
   if (uniqueRecords.length === 0) {
-    throw new Error('ไม่พบบาร์โค้ดที่ถูกต้องในไฟล์ Excel (บาร์โค้ดว่างทั้งหมด)');
+    throw new Error('ไม่พบรหัสยา/เวชภัณฑ์ (Code) ที่ถูกต้องในไฟล์ Excel');
   }
+
+  const stripExtendedCols = (rows: any[]) =>
+    rows.map(({ package_unit, standard_pack, item_type, expiry_date, ...core }) => {
+      void package_unit;
+      void standard_pack;
+      void item_type;
+      void expiry_date;
+      return core;
+    });
 
   const BATCH_SIZE = 100;
   let successCount = 0;
+  let useCoreOnly = false;
+  let needsSchemaMigration = false;
   const errors: string[] = [];
 
   for (let i = 0; i < uniqueRecords.length; i += BATCH_SIZE) {
-    const chunk = uniqueRecords.slice(i, i + BATCH_SIZE);
+    const rawChunk = uniqueRecords.slice(i, i + BATCH_SIZE);
+    const chunk = useCoreOnly ? stripExtendedCols(rawChunk) : rawChunk;
 
-    const { error } = await supabase
+    let { error } = await supabase
       .from(TABLE_NAME)
-      .upsert(chunk, { onConflict: 'barcode' });
+      .upsert(chunk, { onConflict: 'item_code' });
+
+    // หาก Supabase ยังไม่ได้เพิ่มคอลัมน์ใหม่ (package_unit/standard_pack/item_type/expiry_date) ให้ fallback ส่งคอลัมน์หลักอัตโนมัติ
+    if (
+      error &&
+      !useCoreOnly &&
+      (error.code === 'PGRST204' ||
+        error.message.includes('schema cache') ||
+        (error.message.includes('column') && !error.message.includes('not-null')))
+    ) {
+      useCoreOnly = true;
+      const retry = await supabase
+        .from(TABLE_NAME)
+        .upsert(stripExtendedCols(rawChunk), { onConflict: 'item_code' });
+      error = retry.error;
+    }
 
     if (error) {
+      const msgLower = error.message.toLowerCase();
+      if (
+        msgLower.includes('no unique or exclusion constraint') ||
+        msgLower.includes('violates not-null constraint') ||
+        msgLower.includes('medicine_master_barcode_key') ||
+        msgLower.includes('on conflict')
+      ) {
+        needsSchemaMigration = true;
+        errors.push(
+          'โครงสร้างตาราง medicine_master บน Supabase ยังบังคับให้ barcode ห้ามว่าง/ห้ามซ้ำ และยังไม่ได้ตั้ง item_code เป็น UNIQUE — กรุณารันคำสั่ง SQL ด้านล่างใน Supabase SQL Editor 1 ครั้ง แล้วลอง Import ใหม่อีกครั้ง'
+        );
+        break;
+      }
+
       errors.push(`ชุดที่ ${Math.floor(i / BATCH_SIZE) + 1}: ${error.message}`);
     } else {
-      successCount += chunk.length;
+      successCount += rawChunk.length;
     }
 
     if (onProgress) {
-      const percent = Math.min(100, Math.round(((i + chunk.length) / uniqueRecords.length) * 100));
+      const percent = Math.min(100, Math.round(((i + rawChunk.length) / uniqueRecords.length) * 100));
       onProgress(percent);
     }
   }
 
-  return { successCount, errors };
+  return {
+    successCount,
+    uniqueCount: uniqueRecords.length,
+    errors,
+    needsSchemaMigration,
+    mergedDuplicates,
+    sharedBarcodes,
+  };
 };
 
 /**
@@ -518,6 +810,27 @@ export const updateSystemStockInSupabase = async (
   }
 
   return { updatedCount, matchedCodesCount, unmatchedCodes, errors };
+};
+
+/**
+ * ล้างยอดคงคลังจากระบบหลัก (รีเซ็ต system_stock_qty และ system_stock_updated_at เป็น NULL โดยไม่ลบ Master Data)
+ */
+export const clearSystemStockInSupabase = async (): Promise<void> => {
+  if (!isSupabaseConfigured) {
+    throw new Error('ยังไม่ได้ตั้งค่า Supabase ในไฟล์ .env');
+  }
+
+  const { error } = await supabase
+    .from(TABLE_NAME)
+    .update({
+      system_stock_qty: null,
+      system_stock_updated_at: null,
+    })
+    .not('system_stock_qty', 'is', null);
+
+  if (error) {
+    throw new Error(`ล้างยอดจากระบบหลักไม่สำเร็จ: ${error.message}`);
+  }
 };
 
 /**
