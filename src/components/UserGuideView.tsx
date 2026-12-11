@@ -302,7 +302,7 @@ export const UserGuideView: React.FC<UserGuideViewProps> = ({ onGoToScan }) => {
         </Typography>
       </Alert>
 
-      {/* Menu Overview Table (Sharp corners) */}
+      {/* Menu Overview: Stacked Cards on Phone (xs), Sharp-Cornered Table on Tablet/Desktop (sm+) */}
       <Paper
         elevation={0}
         sx={{
@@ -318,12 +318,44 @@ export const UserGuideView: React.FC<UserGuideViewProps> = ({ onGoToScan }) => {
             สรุปหน้าที่ของแต่ละเมนูในระบบ
           </Typography>
         </Box>
-        <TableContainer sx={{ borderRadius: 0 }}>
+
+        {/* Mobile Stacked View (พอดีจอมือถือ ไม่ล้นขอบและไม่ยืดความสูงแถว) */}
+        <Box sx={{ display: { xs: 'flex', sm: 'none' }, flexDirection: 'column' }}>
+          {menuSummary.map((row, idx) => (
+            <Box
+              key={row.menu}
+              sx={{
+                p: 2,
+                borderBottom: idx < menuSummary.length - 1 ? '1px solid #e2e8f0' : 'none',
+                display: 'flex',
+                flexDirection: 'column',
+                gap: 0.5,
+              }}
+            >
+              <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 0.75 }}>
+                <Typography variant="subtitle2" sx={{ fontWeight: 800, color: 'primary.main' }}>
+                  {row.menu}
+                </Typography>
+                <Chip
+                  label={row.thai}
+                  size="small"
+                  sx={{ fontWeight: 700, fontSize: '0.72rem', bgcolor: '#f1f5f9', color: '#334155' }}
+                />
+              </Box>
+              <Typography variant="body2" sx={{ color: '#475569', lineHeight: 1.6, fontSize: '0.84rem' }}>
+                {row.usage}
+              </Typography>
+            </Box>
+          ))}
+        </Box>
+
+        {/* Tablet / Desktop Table View */}
+        <TableContainer sx={{ display: { xs: 'none', sm: 'block' }, borderRadius: 0 }}>
           <Table size="small">
             <TableHead>
               <TableRow sx={{ '& th': { bgcolor: '#f8fafc', fontWeight: 800, color: '#475569' } }}>
-                <TableCell sx={{ width: { sm: 210 } }}>ชื่อเมนู</TableCell>
-                <TableCell sx={{ width: { sm: 220 } }}>หน้าที่หลัก</TableCell>
+                <TableCell sx={{ width: 200 }}>ชื่อเมนู</TableCell>
+                <TableCell sx={{ width: 210 }}>หน้าที่หลัก</TableCell>
                 <TableCell>การใช้งาน</TableCell>
               </TableRow>
             </TableHead>

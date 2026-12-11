@@ -965,22 +965,22 @@ export const IPadScanner: FC<IPadScannerProps> = ({ masterItems, onScanResult, c
                   </Grid>
 
                   <Grid size={{ xs: 6, sm: 3 }}>
-                    <Box sx={{ p: 1.5, borderRadius: 2, bgcolor: '#ffffff', border: '1px solid #e2e8f0' }}>
+                    <Box sx={{ p: { xs: 1.25, sm: 1.5 }, borderRadius: 2, bgcolor: '#ffffff', border: '1px solid #e2e8f0' }}>
                       <Typography variant="caption" color="text.secondary" sx={{ display: 'block', fontWeight: 600 }}>
                         รหัสสินค้า (Code)
                       </Typography>
-                      <Typography variant="body1" sx={{ fontWeight: 800, color: 'primary.main', fontFamily: 'monospace' }}>
+                      <Typography variant="body1" sx={{ fontWeight: 800, color: 'primary.main', fontFamily: 'monospace', wordBreak: 'break-all', fontSize: { xs: '0.9rem', sm: '1rem' } }}>
                         {lastResult.item.itemCode}
                       </Typography>
                     </Box>
                   </Grid>
 
                   <Grid size={{ xs: 6, sm: 3 }}>
-                    <Box sx={{ p: 1.5, borderRadius: 2, bgcolor: '#ffffff', border: '1px solid #e2e8f0' }}>
+                    <Box sx={{ p: { xs: 1.25, sm: 1.5 }, borderRadius: 2, bgcolor: '#ffffff', border: '1px solid #e2e8f0' }}>
                       <Typography variant="caption" color="text.secondary" sx={{ display: 'block', fontWeight: 600 }}>
                         บาร์โค้ด (Barcode)
                       </Typography>
-                      <Typography variant="body1" sx={{ fontWeight: 800, fontFamily: 'monospace', color: lastResult.item.barcode ? 'text.primary' : 'text.disabled' }}>
+                      <Typography variant="body1" sx={{ fontWeight: 800, fontFamily: 'monospace', wordBreak: 'break-all', fontSize: { xs: '0.88rem', sm: '1rem' }, color: lastResult.item.barcode ? 'text.primary' : 'text.disabled' }}>
                         {lastResult.item.barcode || '-'}
                       </Typography>
                     </Box>
@@ -1048,14 +1048,14 @@ export const IPadScanner: FC<IPadScannerProps> = ({ masterItems, onScanResult, c
                     📊 เปรียบเทียบยอดระบบหลัก & นับจริง (Stock Reconciliation)
                   </Typography>
 
-                  <Grid container spacing={1.5} sx={{ alignItems: 'center' }}>
+                  <Grid container spacing={{ xs: 1, sm: 1.5 }} sx={{ alignItems: 'stretch' }}>
                     {/* ยอดในระบบหลัก */}
                     <Grid size={{ xs: 4, sm: 4 }}>
-                      <Box sx={{ p: 1.5, borderRadius: 2.5, bgcolor: '#f8fafc', border: '1px solid #e2e8f0', textAlign: 'center' }}>
-                        <Typography variant="caption" sx={{ color: '#64748b', fontWeight: 700, display: 'block', fontSize: '0.72rem' }}>
-                          ยอดในระบบหลัก
+                      <Box sx={{ p: { xs: 1, sm: 1.5 }, height: '100%', borderRadius: 2.5, bgcolor: '#f8fafc', border: '1px solid #e2e8f0', textAlign: 'center' }}>
+                        <Typography variant="caption" sx={{ color: '#64748b', fontWeight: 700, display: 'block', fontSize: { xs: '0.66rem', sm: '0.72rem' } }}>
+                          ยอดระบบหลัก
                         </Typography>
-                        <Typography variant="h5" sx={{ fontWeight: 800, color: '#0f172a', mt: 0.3 }}>
+                        <Typography variant="h5" sx={{ fontWeight: 800, color: '#0f172a', mt: 0.3, fontSize: { xs: '1.15rem', sm: '1.5rem' } }}>
                           {lastResult.item.systemStockQty !== undefined ? lastResult.item.systemStockQty : '-'}
                         </Typography>
                         <Typography variant="caption" sx={{ color: '#94a3b8', fontSize: '0.68rem' }}>
@@ -1066,11 +1066,11 @@ export const IPadScanner: FC<IPadScannerProps> = ({ masterItems, onScanResult, c
 
                     {/* ยอดที่นับได้จริงรอบนี้ */}
                     <Grid size={{ xs: 4, sm: 4 }}>
-                      <Box sx={{ p: 1.5, borderRadius: 2.5, bgcolor: alpha('#0284c7', 0.08), border: '1.5px solid #0284c7', textAlign: 'center' }}>
-                        <Typography variant="caption" sx={{ color: 'primary.dark', fontWeight: 800, display: 'block', fontSize: '0.72rem' }}>
-                          ตรวจนับจริงรอบนี้
+                      <Box sx={{ p: { xs: 1, sm: 1.5 }, height: '100%', borderRadius: 2.5, bgcolor: alpha('#0284c7', 0.08), border: '1.5px solid #0284c7', textAlign: 'center' }}>
+                        <Typography variant="caption" sx={{ color: 'primary.dark', fontWeight: 800, display: 'block', fontSize: { xs: '0.66rem', sm: '0.72rem' } }}>
+                          นับจริงรอบนี้
                         </Typography>
-                        <Typography variant="h5" sx={{ fontWeight: 800, color: parsedQuantity !== null ? 'primary.main' : '#94a3b8', mt: 0.3 }}>
+                        <Typography variant="h5" sx={{ fontWeight: 800, color: parsedQuantity !== null ? 'primary.main' : '#94a3b8', mt: 0.3, fontSize: { xs: '1.15rem', sm: '1.5rem' } }}>
                           {parsedQuantity !== null ? parsedQuantity : '-'}
                         </Typography>
                         <Typography variant="caption" sx={{ color: 'primary.dark', fontSize: '0.68rem', fontWeight: 600 }}>
@@ -1085,23 +1085,23 @@ export const IPadScanner: FC<IPadScannerProps> = ({ masterItems, onScanResult, c
                         const sys = lastResult.item.systemStockQty;
                         if (sys === undefined) {
                           return (
-                            <Box sx={{ p: 1.5, borderRadius: 2.5, bgcolor: '#f1f5f9', border: '1px solid #cbd5e1', textAlign: 'center' }}>
-                              <Typography variant="caption" sx={{ color: '#64748b', fontWeight: 700, display: 'block', fontSize: '0.72rem' }}>
+                            <Box sx={{ p: { xs: 1, sm: 1.5 }, height: '100%', borderRadius: 2.5, bgcolor: '#f1f5f9', border: '1px solid #cbd5e1', textAlign: 'center' }}>
+                              <Typography variant="caption" sx={{ color: '#64748b', fontWeight: 700, display: 'block', fontSize: { xs: '0.66rem', sm: '0.72rem' } }}>
                                 ผลต่าง (Diff)
                               </Typography>
-                              <Typography variant="subtitle2" sx={{ fontWeight: 700, color: '#64748b', mt: 0.8 }}>
-                                ยังไม่ระบุในระบบ
+                              <Typography variant="subtitle2" sx={{ fontWeight: 700, color: '#64748b', mt: 0.8, fontSize: { xs: '0.72rem', sm: '0.875rem' } }}>
+                                ยังไม่ระบุ
                               </Typography>
                             </Box>
                           );
                         }
                         if (parsedQuantity === null) {
                           return (
-                            <Box sx={{ p: 1.5, borderRadius: 2.5, bgcolor: '#f8fafc', border: '1px dashed #cbd5e1', textAlign: 'center' }}>
-                              <Typography variant="caption" sx={{ color: '#64748b', fontWeight: 700, display: 'block', fontSize: '0.72rem' }}>
+                            <Box sx={{ p: { xs: 1, sm: 1.5 }, height: '100%', borderRadius: 2.5, bgcolor: '#f8fafc', border: '1px dashed #cbd5e1', textAlign: 'center' }}>
+                              <Typography variant="caption" sx={{ color: '#64748b', fontWeight: 700, display: 'block', fontSize: { xs: '0.66rem', sm: '0.72rem' } }}>
                                 ผลต่าง (Diff)
                               </Typography>
-                              <Typography variant="subtitle2" sx={{ fontWeight: 700, color: '#94a3b8', mt: 0.8 }}>
+                              <Typography variant="subtitle2" sx={{ fontWeight: 700, color: '#94a3b8', mt: 0.8, fontSize: { xs: '0.72rem', sm: '0.875rem' } }}>
                                 รอระบุจำนวน
                               </Typography>
                             </Box>

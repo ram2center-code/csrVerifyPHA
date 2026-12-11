@@ -719,27 +719,39 @@ export default function App() {
     <ThemeProvider theme={theme}>
       <CssBaseline />
       <Box sx={{ display: 'flex', minHeight: '100vh', background: 'var(--bg-gradient)' }}>
-        {/* Top AppBar */}
+        {/* Top AppBar (รองรับ Safe-Area บน iPad / iPhone ไม่ให้ชิดขอบบนเกินไป) */}
         <AppBar
           position="fixed"
           elevation={0}
           sx={{
             zIndex: (th) => th.zIndex.drawer + 1,
-            bgcolor: 'rgba(255, 255, 255, 0.85)',
+            bgcolor: 'rgba(255, 255, 255, 0.92)',
             backdropFilter: 'blur(16px)',
-            borderBottom: '1px solid rgba(226, 232, 240, 0.8)',
+            borderBottom: '1px solid rgba(226, 232, 240, 0.85)',
             color: '#0f172a',
+            pt: {
+              xs: 'calc(env(safe-area-inset-top, 0px) + 6px)',
+              sm: 'calc(env(safe-area-inset-top, 0px) + 12px)',
+              md: 'calc(env(safe-area-inset-top, 0px) + 6px)',
+            },
+            pb: { xs: 0.5, sm: 0.75, md: 0.5 },
           }}
         >
-          <Toolbar sx={{ px: { xs: 1.5, sm: 2.5 } }}>
+          <Toolbar
+            sx={{
+              px: { xs: 1.25, sm: 2.5 },
+              minHeight: { xs: 52, sm: 60 },
+              gap: { xs: 0.5, sm: 1 },
+            }}
+          >
             <Tooltip title="เปิด/ปิด เมนูนำทาง">
               <IconButton
                 color="inherit"
                 edge="start"
                 onClick={handleDrawerToggle}
                 sx={{
-                  mr: { xs: 1, sm: 2 },
-                  borderRadius: 2.5,
+                  mr: { xs: 0.5, sm: 1.5 },
+                  borderRadius: '10px',
                   bgcolor: alpha('#0284c7', 0.08),
                   color: 'primary.main',
                   transition: 'all 0.2s',
@@ -752,13 +764,14 @@ export default function App() {
               </IconButton>
             </Tooltip>
 
-            <Box sx={{ display: 'flex', alignItems: 'center', gap: { xs: 1, sm: 1.5 }, flexGrow: 1, minWidth: 0 }}>
+            <Box sx={{ display: 'flex', alignItems: 'center', gap: { xs: 0.75, sm: 1.5 }, flexGrow: 1, minWidth: 0 }}>
               <Box
                 component="img"
                 src="/ram2-logo.png"
                 alt="RAM2 Hospital Logo"
                 sx={{
-                  height: { xs: 28, sm: 32 },
+                  height: { xs: 24, sm: 32 },
+                  maxWidth: { xs: 108, sm: 150 },
                   width: 'auto',
                   objectFit: 'contain',
                   flexShrink: 0,
@@ -785,14 +798,14 @@ export default function App() {
               </Typography>
             </Box>
 
-            <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, flexShrink: 0 }}>
+            <Box sx={{ display: 'flex', alignItems: 'center', gap: { xs: 0.6, sm: 1 }, flexShrink: 0 }}>
               <Tooltip title="คู่มือการใช้งาน (User Guide)">
                 <IconButton
                   color="primary"
                   size="small"
                   onClick={() => handleSelectTab('guide')}
                   sx={{
-                    borderRadius: 2,
+                    borderRadius: '10px',
                     bgcolor: currentTab === 'guide' ? alpha('#0284c7', 0.18) : alpha('#0284c7', 0.08),
                     '&:hover': { bgcolor: alpha('#0284c7', 0.16) },
                   }}
@@ -805,7 +818,12 @@ export default function App() {
                   label={`DB: ${masterItems.length}`}
                   color="primary"
                   size="small"
-                  sx={{ fontWeight: 700, fontSize: { xs: '0.72rem', sm: '0.8rem' } }}
+                  sx={{
+                    fontWeight: 700,
+                    fontSize: { xs: '0.68rem', sm: '0.78rem' },
+                    height: { xs: 26, sm: 28 },
+                    '& .MuiChip-label': { px: { xs: 1, sm: 1.25 } },
+                  }}
                 />
               </Tooltip>
               {currentUser && (
@@ -824,7 +842,7 @@ export default function App() {
                   size="small"
                   onClick={handleLogout}
                   sx={{
-                    borderRadius: 2,
+                    borderRadius: '10px',
                     bgcolor: alpha('#ef4444', 0.08),
                     '&:hover': { bgcolor: alpha('#ef4444', 0.16) },
                   }}
@@ -858,6 +876,8 @@ export default function App() {
                 width: drawerWidth,
                 bgcolor: '#ffffff',
                 borderRight: '1px solid #e2e8f0',
+                pt: 'calc(env(safe-area-inset-top, 0px) + 8px)',
+                pb: 'env(safe-area-inset-bottom, 0px)',
               },
             }}
           >
@@ -890,10 +910,20 @@ export default function App() {
           component="main"
           sx={{
             flexGrow: 1,
-            p: { xs: 1.5, sm: 2.5, md: 3.5 },
-            width: { md: desktopOpen ? `calc(100% - ${drawerWidth}px)` : '100%' },
+            width: { xs: '100%', md: desktopOpen ? `calc(100% - ${drawerWidth}px)` : '100%' },
+            maxWidth: '100%',
+            overflowX: 'hidden',
+            px: { xs: 1.25, sm: 2.5, md: 3.5 },
+            pt: {
+              xs: 'calc(env(safe-area-inset-top, 0px) + 74px)',
+              sm: 'calc(env(safe-area-inset-top, 0px) + 92px)',
+              md: 'calc(env(safe-area-inset-top, 0px) + 88px)',
+            },
+            pb: {
+              xs: 'calc(env(safe-area-inset-bottom, 0px) + 24px)',
+              sm: 3.5,
+            },
             transition: 'width 0.25s cubic-bezier(0.4, 0, 0.2, 1), margin 0.25s cubic-bezier(0.4, 0, 0.2, 1)',
-            mt: { xs: 7, sm: 8 },
             minWidth: 0,
           }}
         >
