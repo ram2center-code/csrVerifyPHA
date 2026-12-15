@@ -870,6 +870,7 @@ export const exportSystemStockTemplateExcel = () => {
       'Name': 'ABILIFY 2 mg TABLET (ARIPIPRAZOLE)',
       'ยอดคงเหลือในระบบหลัก': 100,
       'Unit Name': 'TAB',
+      'Location': '',
     },
     {
       'Code': 'AA00000292',
@@ -877,6 +878,7 @@ export const exportSystemStockTemplateExcel = () => {
       'Name': 'ABILIFY 5 mg TABLET (ARIPIPRAZOLE)',
       'ยอดคงเหลือในระบบหลัก': 50,
       'Unit Name': 'TAB',
+      'Location': '',
     },
     {
       'Code': 'AA00000305',
@@ -884,6 +886,7 @@ export const exportSystemStockTemplateExcel = () => {
       'Name': 'AMOXICILLIN 500 mg CAPSULE',
       'ยอดคงเหลือในระบบหลัก': 200,
       'Unit Name': 'CAP',
+      'Location': 'Shelf A-01',
     },
   ];
 

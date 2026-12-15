@@ -815,9 +815,23 @@ export const bulkUploadToSupabase = async (
   let needsSchemaMigration = false;
   const errors: string[] = [];
 
+  const hasAnyLocationInFile = uniqueRecords.some((r) => Boolean(r.location));
+
+  const prepareChunk = (rows: any[], coreOnly: boolean) => {
+    if (coreOnly) return stripExtendedCols(rows);
+    if (!hasAnyLocationInFile) {
+      // หากไฟล์ Excel ไม่ได้กรอกคอลัมน์ Location มาเลย ให้ไม่ส่งฟิลด์ location เพื่อไม่ให้ทับ Location เดิมที่บันทึกไว้บน Supabase
+      return rows.map(({ location, ...rest }) => {
+        void location;
+        return rest;
+      });
+    }
+    return rows;
+  };
+
   for (let i = 0; i < uniqueRecords.length; i += BATCH_SIZE) {
     const rawChunk = uniqueRecords.slice(i, i + BATCH_SIZE);
-    const chunk = useCoreOnly ? stripExtendedCols(rawChunk) : rawChunk;
+    const chunk = prepareChunk(rawChunk, useCoreOnly);
 
     let { error } = await supabase
       .from(TABLE_NAME)
