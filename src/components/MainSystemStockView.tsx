@@ -51,6 +51,7 @@ import {
   buildSystemStockItemsFromMapping,
   exportSystemStockTemplateExcel,
   exportMainSystemStockToExcel,
+  exportUnmatchedSystemCodesToExcel,
 } from '../utils/excelParser';
 import {
   updateSystemStockInSupabase,
@@ -93,6 +94,7 @@ export const MainSystemStockView: React.FC<MainSystemStockViewProps> = ({
   const [selectedCodeCol, setSelectedCodeCol] = useState('');
   const [selectedQtyCol, setSelectedQtyCol] = useState('');
   const [sumDuplicates, setSumDuplicates] = useState(true);
+  const [previewFilterMode, setPreviewFilterMode] = useState<'all' | 'matched' | 'unmatched'>('all');
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -149,15 +151,27 @@ export const MainSystemStockView: React.FC<MainSystemStockViewProps> = ({
   }, [rawRows, selectedCodeCol, selectedQtyCol, sumDuplicates]);
 
   const previewMatchStats = useMemo(() => {
-    let matched = 0;
-    let unmatched = 0;
+    const matchedItems: typeof mappedPreviewItems = [];
+    const unmatchedItems: typeof mappedPreviewItems = [];
     mappedPreviewItems.forEach((item) => {
       const key = (item.itemCode || item.barcode || '').trim().toUpperCase();
-      if (masterLookupMap.has(key)) matched++;
-      else unmatched++;
+      if (masterLookupMap.has(key)) matchedItems.push(item);
+      else unmatchedItems.push(item);
     });
-    return { matched, unmatched, total: mappedPreviewItems.length };
+    return {
+      matched: matchedItems.length,
+      unmatched: unmatchedItems.length,
+      total: mappedPreviewItems.length,
+      matchedItems,
+      unmatchedItems,
+    };
   }, [mappedPreviewItems, masterLookupMap]);
+
+  const displayedMappingPreviewRows = useMemo(() => {
+    if (previewFilterMode === 'unmatched') return previewMatchStats.unmatchedItems;
+    if (previewFilterMode === 'matched') return previewMatchStats.matchedItems.slice(0, 20);
+    return mappedPreviewItems.slice(0, 20);
+  }, [previewFilterMode, previewMatchStats, mappedPreviewItems]);
 
   // กรองรายการที่จะแสดงในตาราง
   const trimmedSearch = searchFilter.trim();
@@ -230,6 +244,7 @@ export const MainSystemStockView: React.FC<MainSystemStockViewProps> = ({
       setSelectedCodeCol(detected.codeCol);
       setSelectedQtyCol(detected.qtyCol);
       setSumDuplicates(true);
+      setPreviewFilterMode('all');
       setMappingOpen(true);
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : String(err);
@@ -264,9 +279,13 @@ export const MainSystemStockView: React.FC<MainSystemStockViewProps> = ({
           message: `ไม่พบ Code ที่ตรงกับ Manual Master เลย (${mappedPreviewItems.length} รหัสในไฟล์)`,
         });
       } else {
+        const unmatchedPreview =
+          res.unmatchedCodes.length <= 10
+            ? res.unmatchedCodes.join(', ')
+            : `${res.unmatchedCodes.slice(0, 10).join(', ')} และอีก ${res.unmatchedCodes.length - 10} รหัส`;
         const unmatchedNote =
           res.unmatchedCodes.length > 0
-            ? ` (ไม่พบใน Manual Master ${res.unmatchedCodes.length} รหัส)`
+            ? ` (ไม่พบใน Manual Master ${res.unmatchedCodes.length} รหัส: ${unmatchedPreview})`
             : '';
         setFeedback({
           type: 'success',
@@ -898,31 +917,63 @@ export const MainSystemStockView: React.FC<MainSystemStockViewProps> = ({
                 display: 'flex',
                 flexWrap: 'wrap',
                 alignItems: 'center',
+                justifyContent: 'space-between',
                 gap: 1.5,
               }}
             >
-              <Chip label={`รหัสทั้งหมดในไฟล์: ${previewMatchStats.total} Code`} size="small" sx={{ fontWeight: 700 }} />
-              <Chip
-                label={`Map ตรงกับ Manual Master: ${previewMatchStats.matched} Code`}
-                size="small"
-                color="success"
-                sx={{ fontWeight: 700 }}
-              />
-              {previewMatchStats.unmatched > 0 && (
+              <Box sx={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 1 }}>
                 <Chip
-                  label={`ไม่พบใน Manual Master: ${previewMatchStats.unmatched} Code`}
+                  label={`รหัสทั้งหมดในไฟล์: ${previewMatchStats.total} Code`}
                   size="small"
-                  color="warning"
-                  sx={{ fontWeight: 700 }}
+                  variant={previewFilterMode === 'all' ? 'filled' : 'outlined'}
+                  onClick={() => setPreviewFilterMode('all')}
+                  sx={{ fontWeight: 700, cursor: 'pointer' }}
                 />
+                <Chip
+                  label={`Map ตรงกับ Manual Master: ${previewMatchStats.matched} Code`}
+                  size="small"
+                  color="success"
+                  variant={previewFilterMode === 'matched' ? 'filled' : 'outlined'}
+                  onClick={() => setPreviewFilterMode('matched')}
+                  sx={{ fontWeight: 700, cursor: 'pointer' }}
+                />
+                {previewMatchStats.unmatched > 0 && (
+                  <Chip
+                    label={`ไม่พบใน Manual Master: ${previewMatchStats.unmatched} Code (คลิกดู)`}
+                    size="small"
+                    color="warning"
+                    variant={previewFilterMode === 'unmatched' ? 'filled' : 'outlined'}
+                    onClick={() => setPreviewFilterMode('unmatched')}
+                    sx={{ fontWeight: 700, cursor: 'pointer' }}
+                  />
+                )}
+              </Box>
+
+              {previewMatchStats.unmatched > 0 && (
+                <Button
+                  size="small"
+                  variant="outlined"
+                  color="warning"
+                  startIcon={<DownloadRoundedIcon />}
+                  onClick={() =>
+                    exportUnmatchedSystemCodesToExcel(previewMatchStats.unmatchedItems, importFileName)
+                  }
+                  sx={{ borderRadius: '8px', fontWeight: 700, bgcolor: '#ffffff' }}
+                >
+                  ดาวน์โหลด Code ที่ไม่พบ ({previewMatchStats.unmatched})
+                </Button>
               )}
             </Box>
 
             <Box>
               <Typography variant="caption" sx={{ fontWeight: 700, color: 'text.secondary', display: 'block', mb: 1 }}>
-                ตัวอย่างผลการ Map 8 รายการแรก:
+                {previewFilterMode === 'unmatched'
+                  ? `รายการ Code ที่ไม่พบใน Manual Master ทั้งหมด (${previewMatchStats.unmatched} รายการ):`
+                  : previewFilterMode === 'matched'
+                  ? `ตัวอย่างรายการที่ Map ตรงกัน (แสดง ${displayedMappingPreviewRows.length} จาก ${previewMatchStats.matched} รายการ):`
+                  : `ตัวอย่างผลการ Map (แสดง ${displayedMappingPreviewRows.length} จาก ${previewMatchStats.total} รายการ — คลิกป้ายสีส้มด้านบนเพื่อดูเฉพาะ Code ที่ไม่พบ):`}
               </Typography>
-              <TableContainer sx={{ maxHeight: 260, borderRadius: 0, border: '1px solid #e2e8f0' }}>
+              <TableContainer sx={{ maxHeight: 300, borderRadius: 0, border: '1px solid #e2e8f0' }}>
                 <Table size="small" stickyHeader>
                   <TableHead>
                     <TableRow>
@@ -932,11 +983,11 @@ export const MainSystemStockView: React.FC<MainSystemStockViewProps> = ({
                     </TableRow>
                   </TableHead>
                   <TableBody>
-                    {mappedPreviewItems.slice(0, 8).map((item, idx) => {
+                    {displayedMappingPreviewRows.map((item, idx) => {
                       const codeKey = (item.itemCode || '').trim().toUpperCase();
                       const matchedMaster = masterLookupMap.get(codeKey);
                       return (
-                        <TableRow key={idx} hover>
+                        <TableRow key={`${codeKey}-${idx}`} hover>
                           <TableCell sx={{ fontFamily: 'monospace', fontWeight: 700 }}>
                             {item.itemCode}
                           </TableCell>
@@ -952,7 +1003,14 @@ export const MainSystemStockView: React.FC<MainSystemStockViewProps> = ({
                                 </Typography>
                               </Box>
                             ) : (
-                              <Chip label="ไม่พบ Code นี้ใน Manual Master" color="warning" size="small" variant="outlined" sx={{ fontWeight: 600, height: 22 }} />
+                              <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, flexWrap: 'wrap' }}>
+                                <Chip label="ไม่พบใน Manual Master" color="warning" size="small" variant="outlined" sx={{ fontWeight: 700, height: 22 }} />
+                                {item.itemName && (
+                                  <Typography variant="caption" sx={{ fontWeight: 600, color: '#475569' }}>
+                                    {item.itemName}
+                                  </Typography>
+                                )}
+                              </Box>
                             )}
                           </TableCell>
                         </TableRow>

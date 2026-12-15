@@ -31,6 +31,7 @@ import {
   Checkbox,
   FormControlLabel,
   LinearProgress,
+  Autocomplete,
 } from '@mui/material';
 import DownloadRoundedIcon from '@mui/icons-material/DownloadRounded';
 import UploadFileRoundedIcon from '@mui/icons-material/UploadFileRounded';
@@ -41,6 +42,7 @@ import TrendingUpRoundedIcon from '@mui/icons-material/TrendingUpRounded';
 import RefreshRoundedIcon from '@mui/icons-material/RefreshRounded';
 import AssessmentRoundedIcon from '@mui/icons-material/AssessmentRounded';
 import CompareArrowsRoundedIcon from '@mui/icons-material/CompareArrowsRounded';
+import FilterAltOffRoundedIcon from '@mui/icons-material/FilterAltOffRounded';
 
 import type { MasterItem } from '../types';
 import {
@@ -49,6 +51,7 @@ import {
   buildSystemStockItemsFromMapping,
   exportSystemStockTemplateExcel,
   exportReconciliationReportToExcel,
+  exportUnmatchedSystemCodesToExcel,
 } from '../utils/excelParser';
 import { updateSystemStockInSupabase } from '../lib/supabaseService';
 
@@ -66,7 +69,15 @@ export const StockReconciliationView: React.FC<StockReconciliationViewProps> = (
   const [importing, setImporting] = useState(false);
   const [importProgress, setImportProgress] = useState(0);
   const [searchFilter, setSearchFilter] = useState('');
-  const [statusFilter, setStatusFilter] = useState<'all' | 'match' | 'diff' | 'uncounted'>('all');
+  const [searchField, setSearchField] = useState<'all' | 'itemCode' | 'barcode' | 'itemName' | 'verifier'>('all');
+  const [statusFilter, setStatusFilter] = useState<
+    'all' | 'counted' | 'match' | 'diff' | 'over' | 'under' | 'not_in_main' | 'uncounted'
+  >('all');
+  const [medicineTypeFilter, setMedicineTypeFilter] = useState<string>('all');
+  const [verifierFilter, setVerifierFilter] = useState<string>('all');
+  const [sortBy, setSortBy] = useState<
+    'default' | 'latest_scan' | 'diff_abs_desc' | 'diff_under' | 'diff_over' | 'code_asc'
+  >('default');
   const [displayLimit, setDisplayLimit] = useState<10 | 50 | 'all'>(10);
   const [feedback, setFeedback] = useState<{ type: 'success' | 'error' | 'warning'; message: string } | null>(null);
 
@@ -78,6 +89,7 @@ export const StockReconciliationView: React.FC<StockReconciliationViewProps> = (
   const [selectedCodeCol, setSelectedCodeCol] = useState('');
   const [selectedQtyCol, setSelectedQtyCol] = useState('');
   const [sumDuplicates, setSumDuplicates] = useState(true);
+  const [previewFilterMode, setPreviewFilterMode] = useState<'all' | 'matched' | 'unmatched'>('all');
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -102,15 +114,27 @@ export const StockReconciliationView: React.FC<StockReconciliationViewProps> = (
   }, [rawRows, selectedCodeCol, selectedQtyCol, sumDuplicates]);
 
   const previewMatchStats = useMemo(() => {
-    let matched = 0;
-    let unmatched = 0;
+    const matchedItems: typeof mappedPreviewItems = [];
+    const unmatchedItems: typeof mappedPreviewItems = [];
     mappedPreviewItems.forEach((item) => {
       const key = (item.itemCode || item.barcode || '').trim().toUpperCase();
-      if (masterLookupMap.has(key)) matched++;
-      else unmatched++;
+      if (masterLookupMap.has(key)) matchedItems.push(item);
+      else unmatchedItems.push(item);
     });
-    return { matched, unmatched, total: mappedPreviewItems.length };
+    return {
+      matched: matchedItems.length,
+      unmatched: unmatchedItems.length,
+      total: mappedPreviewItems.length,
+      matchedItems,
+      unmatchedItems,
+    };
   }, [mappedPreviewItems, masterLookupMap]);
+
+  const displayedMappingPreviewRows = useMemo(() => {
+    if (previewFilterMode === 'unmatched') return previewMatchStats.unmatchedItems;
+    if (previewFilterMode === 'matched') return previewMatchStats.matchedItems.slice(0, 20);
+    return mappedPreviewItems.slice(0, 20);
+  }, [previewFilterMode, previewMatchStats, mappedPreviewItems]);
 
   // สรุปสถิติผลต่าง
   const totalItems = masterItems.length;
@@ -122,8 +146,9 @@ export const StockReconciliationView: React.FC<StockReconciliationViewProps> = (
   let underCount = 0;
 
   countedItems.forEach((i) => {
-    if (i.systemStockQty !== undefined && i.lastScannedQty !== undefined) {
-      const diff = i.lastScannedQty - i.systemStockQty;
+    if (i.lastScannedQty !== undefined) {
+      const effectiveSys = i.systemStockQty ?? 0;
+      const diff = i.lastScannedQty - effectiveSys;
       if (diff === 0) matchCount++;
       else if (diff > 0) overCount++;
       else underCount++;
@@ -149,6 +174,7 @@ export const StockReconciliationView: React.FC<StockReconciliationViewProps> = (
       setSelectedCodeCol(detected.codeCol);
       setSelectedQtyCol(detected.qtyCol);
       setSumDuplicates(true);
+      setPreviewFilterMode('all');
       setMappingOpen(true);
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : String(err);
@@ -215,29 +241,125 @@ export const StockReconciliationView: React.FC<StockReconciliationViewProps> = (
     }
   };
 
-  // กรองตาราง
-  const filteredItems = masterItems.filter((item) => {
-    const matchQuery =
-      item.itemName.toLowerCase().includes(searchFilter.toLowerCase()) ||
-      item.itemCode.toLowerCase().includes(searchFilter.toLowerCase()) ||
-      (item.barcode || '').toLowerCase().includes(searchFilter.toLowerCase());
+  // ตัวเลือกประเภทและผู้บันทึกสำหรับฟิลเตอร์
+  const medicineTypeOptions = useMemo(() => {
+    const set = new Set<string>();
+    masterItems.forEach((i) => {
+      const t = (i.medicineType || '').trim();
+      if (t) set.add(t);
+    });
+    return Array.from(set).sort((a, b) => a.localeCompare(b, 'th'));
+  }, [masterItems]);
 
-    if (!matchQuery) return false;
+  const verifierOptions = useMemo(() => {
+    const set = new Set<string>();
+    masterItems.forEach((i) => {
+      const v = (i.lastVerifiedBy || '').trim();
+      if (v) set.add(v);
+    });
+    return Array.from(set).sort((a, b) => a.localeCompare(b, 'th'));
+  }, [masterItems]);
 
-    const sys = item.systemStockQty;
-    const phys = item.lastScannedQty;
+  const hasFilterActive =
+    searchFilter.trim() !== '' ||
+    searchField !== 'all' ||
+    statusFilter !== 'all' ||
+    medicineTypeFilter !== 'all' ||
+    verifierFilter !== 'all' ||
+    sortBy !== 'default';
 
-    if (statusFilter === 'uncounted') {
-      return phys === undefined;
-    }
-    if (statusFilter === 'match') {
-      return sys !== undefined && phys !== undefined && phys - sys === 0;
-    }
-    if (statusFilter === 'diff') {
-      return sys !== undefined && phys !== undefined && phys - sys !== 0;
-    }
-    return true;
-  });
+  const handleResetFilters = () => {
+    setSearchFilter('');
+    setSearchField('all');
+    setStatusFilter('all');
+    setMedicineTypeFilter('all');
+    setVerifierFilter('all');
+    setSortBy('default');
+  };
+
+  const statusFilterLabels: Record<typeof statusFilter, string> = {
+    all: 'ทั้งหมด',
+    counted: 'นับจริงแล้ว',
+    match: 'ยอดตรงกันพอดี (0)',
+    diff: 'ยอดไม่ตรง (ขาด+เกิน)',
+    over: 'เฉพาะยอดเกิน (+)',
+    under: 'เฉพาะยอดขาด (-)',
+    not_in_main: 'ไม่มีในระบบหลัก',
+    uncounted: 'ยังไม่ได้นับจริง',
+  };
+
+  // กรองและเรียงลำดับตาราง
+  const filteredItems = useMemo(() => {
+    const q = searchFilter.trim().toLowerCase();
+
+    const matched = masterItems.filter((item) => {
+      if (medicineTypeFilter !== 'all' && (item.medicineType || '').trim() !== medicineTypeFilter) {
+        return false;
+      }
+
+      if (verifierFilter !== 'all' && (item.lastVerifiedBy || '').trim() !== verifierFilter) {
+        return false;
+      }
+
+      if (q) {
+        if (searchField === 'itemCode' && !item.itemCode.toLowerCase().includes(q)) return false;
+        if (searchField === 'barcode' && !(item.barcode || '').toLowerCase().includes(q)) return false;
+        if (searchField === 'itemName' && !item.itemName.toLowerCase().includes(q)) return false;
+        if (searchField === 'verifier' && !(item.lastVerifiedBy || '').toLowerCase().includes(q)) return false;
+        if (
+          searchField === 'all' &&
+          !(
+            item.itemName.toLowerCase().includes(q) ||
+            item.itemCode.toLowerCase().includes(q) ||
+            (item.barcode || '').toLowerCase().includes(q) ||
+            (item.medicineType || '').toLowerCase().includes(q) ||
+            (item.lastVerifiedBy || '').toLowerCase().includes(q)
+          )
+        ) {
+          return false;
+        }
+      }
+
+      const sys = item.systemStockQty;
+      const phys = item.lastScannedQty;
+      const effectiveSys = sys ?? 0;
+
+      if (statusFilter === 'uncounted') return phys === undefined;
+      if (statusFilter === 'counted') return phys !== undefined;
+      if (statusFilter === 'match') return phys !== undefined && phys - effectiveSys === 0;
+      if (statusFilter === 'diff') return phys !== undefined && phys - effectiveSys !== 0;
+      if (statusFilter === 'over') return phys !== undefined && phys - effectiveSys > 0;
+      if (statusFilter === 'under') return phys !== undefined && phys - effectiveSys < 0;
+      if (statusFilter === 'not_in_main') return sys === undefined && phys !== undefined;
+      return true;
+    });
+
+    if (sortBy === 'default') return matched;
+
+    const getDiff = (item: MasterItem): number | null =>
+      item.lastScannedQty !== undefined ? item.lastScannedQty - (item.systemStockQty ?? 0) : null;
+
+    return [...matched].sort((a, b) => {
+      if (sortBy === 'latest_scan') {
+        const tA = a.lastScannedAt ? new Date(a.lastScannedAt).getTime() : 0;
+        const tB = b.lastScannedAt ? new Date(b.lastScannedAt).getTime() : 0;
+        return tB - tA;
+      }
+      if (sortBy === 'code_asc') {
+        return a.itemCode.localeCompare(b.itemCode, 'en', { numeric: true });
+      }
+      const dA = getDiff(a);
+      const dB = getDiff(b);
+      if (dA === null && dB === null) return 0;
+      if (dA === null) return 1;
+      if (dB === null) return -1;
+
+      if (sortBy === 'diff_abs_desc') return Math.abs(dB) - Math.abs(dA);
+      if (sortBy === 'diff_under') return dA - dB;
+      if (sortBy === 'diff_over') return dB - dA;
+      return 0;
+    });
+  }, [masterItems, searchFilter, searchField, statusFilter, medicineTypeFilter, verifierFilter, sortBy]);
 
   const visibleItems =
     displayLimit === 'all' ? filteredItems : filteredItems.slice(0, displayLimit);
@@ -329,11 +451,13 @@ export const StockReconciliationView: React.FC<StockReconciliationViewProps> = (
                 variant="outlined"
                 color="success"
                 startIcon={<DownloadRoundedIcon />}
-                onClick={() => exportReconciliationReportToExcel(masterItems)}
-                disabled={masterItems.length === 0}
+                onClick={() => exportReconciliationReportToExcel(hasFilterActive ? filteredItems : masterItems)}
+                disabled={(hasFilterActive ? filteredItems.length : masterItems.length) === 0}
                 sx={{ borderRadius: 2.5, fontWeight: 700 }}
               >
-                Export รายงานกระทบยอด
+                {hasFilterActive
+                  ? `Export ตามที่กรอง (${filteredItems.length})`
+                  : 'Export รายงานกระทบยอด'}
               </Button>
 
               <Button
@@ -475,59 +599,124 @@ export const StockReconciliationView: React.FC<StockReconciliationViewProps> = (
 
       {/* Table Section */}
       <Card elevation={0} sx={{ borderRadius: 0, border: '1px solid rgba(226, 232, 240, 0.8)', bgcolor: '#ffffff' }}>
-        <Box sx={{ p: 2.5, display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 2 }}>
-          <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.5, flexWrap: 'wrap' }}>
-            <Typography variant="h6" sx={{ fontWeight: 800 }}>
-              ตารางเปรียบเทียบผลต่างสต็อก
-            </Typography>
-            <Chip
-              label={`แสดง ${visibleItems.length} จาก ${filteredItems.length} รายการ`}
-              size="small"
-              color="primary"
-              sx={{ fontWeight: 700 }}
-            />
-            {statusFilter !== 'all' && (
+        <Box
+          sx={{
+            p: 2.5,
+            borderBottom: '1px solid #f1f5f9',
+            display: 'flex',
+            flexDirection: 'column',
+            gap: 2,
+          }}
+        >
+          <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 1.5 }}>
+            <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.25, flexWrap: 'wrap' }}>
+              <Typography variant="h6" sx={{ fontWeight: 800 }}>
+                ตารางเปรียบเทียบผลต่างสต็อก
+              </Typography>
               <Chip
-                label={`ฟิลเตอร์: ${statusFilter === 'match' ? 'ยอดตรง' : statusFilter === 'diff' ? 'มียอดต่าง' : 'ยังไม่นับ'}`}
-                onDelete={() => setStatusFilter('all')}
+                label={`แสดง ${visibleItems.length} จาก ${filteredItems.length} รายการ`}
                 size="small"
-                color="secondary"
+                color="primary"
+                sx={{ fontWeight: 700 }}
               />
-            )}
+              {statusFilter !== 'all' && (
+                <Chip
+                  label={`สถานะ: ${statusFilterLabels[statusFilter]}`}
+                  onDelete={() => setStatusFilter('all')}
+                  size="small"
+                  color="secondary"
+                  sx={{ fontWeight: 700 }}
+                />
+              )}
+              {medicineTypeFilter !== 'all' && (
+                <Chip
+                  label={`ประเภท: ${medicineTypeFilter}`}
+                  onDelete={() => setMedicineTypeFilter('all')}
+                  size="small"
+                  variant="outlined"
+                  sx={{ fontWeight: 700 }}
+                />
+              )}
+              {verifierFilter !== 'all' && (
+                <Chip
+                  label={`ผู้บันทึก: ${verifierFilter}`}
+                  onDelete={() => setVerifierFilter('all')}
+                  size="small"
+                  variant="outlined"
+                  sx={{ fontWeight: 700 }}
+                />
+              )}
+            </Box>
+
+            <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, flexWrap: 'wrap' }}>
+              <Button
+                size="small"
+                variant={displayLimit === 10 ? 'contained' : 'outlined'}
+                onClick={() => setDisplayLimit(10)}
+                sx={{ borderRadius: 1.5, fontWeight: 700, minWidth: 0, px: 1.5 }}
+              >
+                10 รายการแรก
+              </Button>
+              <Button
+                size="small"
+                variant={displayLimit === 50 ? 'contained' : 'outlined'}
+                onClick={() => setDisplayLimit(50)}
+                sx={{ borderRadius: 1.5, fontWeight: 700, minWidth: 0, px: 1.5 }}
+              >
+                50 รายการแรก
+              </Button>
+              <Button
+                size="small"
+                variant={displayLimit === 'all' ? 'contained' : 'outlined'}
+                onClick={() => setDisplayLimit('all')}
+                sx={{ borderRadius: 1.5, fontWeight: 700, minWidth: 0, px: 1.5 }}
+              >
+                ทั้งหมด
+              </Button>
+
+              {hasFilterActive && (
+                <Button
+                  size="small"
+                  variant="outlined"
+                  color="inherit"
+                  startIcon={<FilterAltOffRoundedIcon />}
+                  onClick={handleResetFilters}
+                  sx={{ borderRadius: 1.5, borderColor: '#cbd5e1', color: '#475569', fontWeight: 700 }}
+                >
+                  ล้างตัวกรอง
+                </Button>
+              )}
+            </Box>
           </Box>
 
-          <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, flexWrap: 'wrap', width: { xs: '100%', md: 'auto' } }}>
-            <Button
-              size="small"
-              variant={displayLimit === 10 ? 'contained' : 'outlined'}
-              onClick={() => setDisplayLimit(10)}
-              sx={{ borderRadius: 1.5, fontWeight: 700, minWidth: 0, px: 1.5 }}
-            >
-              10 รายการแรก
-            </Button>
-            <Button
-              size="small"
-              variant={displayLimit === 50 ? 'contained' : 'outlined'}
-              onClick={() => setDisplayLimit(50)}
-              sx={{ borderRadius: 1.5, fontWeight: 700, minWidth: 0, px: 1.5 }}
-            >
-              50 รายการแรก
-            </Button>
-            <Button
-              size="small"
-              variant={displayLimit === 'all' ? 'contained' : 'outlined'}
-              onClick={() => setDisplayLimit('all')}
-              sx={{ borderRadius: 1.5, fontWeight: 700, minWidth: 0, px: 1.5 }}
-            >
-              ทั้งหมด
-            </Button>
-
+          {/* Search & Multi-Filters Bar */}
+          <Box
+            sx={{
+              display: 'grid',
+              gridTemplateColumns: {
+                xs: '1fr',
+                sm: 'repeat(2, 1fr)',
+                lg: '2fr 1fr 1.25fr 1.2fr 1.2fr 1.2fr',
+              },
+              gap: 1.5,
+            }}
+          >
             <TextField
+              fullWidth
               size="small"
-              placeholder="ค้นหาชื่อยา/เวชภัณฑ์, รหัส หรือบาร์โค้ด..."
+              placeholder={
+                searchField === 'itemCode'
+                  ? 'ค้นหาเฉพาะ Code (รหัส)...'
+                  : searchField === 'barcode'
+                  ? 'ค้นหาเฉพาะ BARCODE...'
+                  : searchField === 'itemName'
+                  ? 'ค้นหาเฉพาะชื่อยา / เวชภัณฑ์...'
+                  : searchField === 'verifier'
+                  ? 'ค้นหาเฉพาะชื่อหรือรหัสผู้บันทึก...'
+                  : 'ค้นหาชื่อยา/เวชภัณฑ์, รหัส, บาร์โค้ด หรือผู้บันทึก...'
+              }
               value={searchFilter}
               onChange={(e) => setSearchFilter(e.target.value)}
-              sx={{ width: { xs: '100%', sm: 280 } }}
               slotProps={{
                 input: {
                   startAdornment: (
@@ -539,6 +728,115 @@ export const StockReconciliationView: React.FC<StockReconciliationViewProps> = (
                 },
               }}
             />
+
+            <FormControl fullWidth size="small">
+              <InputLabel>ค้นหาจาก</InputLabel>
+              <Select
+                value={searchField}
+                label="ค้นหาจาก"
+                onChange={(e) =>
+                  setSearchField(e.target.value as 'all' | 'itemCode' | 'barcode' | 'itemName' | 'verifier')
+                }
+                sx={{ borderRadius: 1.5, bgcolor: '#f8fafc' }}
+              >
+                <MenuItem value="all">ทุกคอลัมน์</MenuItem>
+                <MenuItem value="itemCode">Code (รหัส)</MenuItem>
+                <MenuItem value="barcode">BARCODE</MenuItem>
+                <MenuItem value="itemName">Name (ชื่อรายการ)</MenuItem>
+                <MenuItem value="verifier">ผู้บันทึก</MenuItem>
+              </Select>
+            </FormControl>
+
+            <FormControl fullWidth size="small">
+              <InputLabel>สถานะผลต่าง</InputLabel>
+              <Select
+                value={statusFilter}
+                label="สถานะผลต่าง"
+                onChange={(e) =>
+                  setStatusFilter(
+                    e.target.value as
+                      | 'all'
+                      | 'counted'
+                      | 'match'
+                      | 'diff'
+                      | 'over'
+                      | 'under'
+                      | 'not_in_main'
+                      | 'uncounted'
+                  )
+                }
+                sx={{ borderRadius: 1.5, bgcolor: '#f8fafc' }}
+              >
+                <MenuItem value="all">ทุกสถานะ ({totalItems})</MenuItem>
+                <MenuItem value="counted">นับจริงแล้วทั้งหมด ({countedItems.length})</MenuItem>
+                <MenuItem value="match">ยอดตรงกันพอดี ({matchCount})</MenuItem>
+                <MenuItem value="diff">ยอดไม่ตรงทั้งหมด ({overCount + underCount})</MenuItem>
+                <MenuItem value="over">เฉพาะยอดเกิน + ({overCount})</MenuItem>
+                <MenuItem value="under">เฉพาะยอดขาด - ({underCount})</MenuItem>
+                <MenuItem value="not_in_main">ไม่มีในระบบหลัก (นับแล้ว)</MenuItem>
+                <MenuItem value="uncounted">ยังไม่ได้นับจริง ({uncountedCount})</MenuItem>
+              </Select>
+            </FormControl>
+
+            <Autocomplete
+              size="small"
+              options={medicineTypeOptions}
+              value={medicineTypeFilter === 'all' ? null : medicineTypeFilter}
+              onChange={(_, val) => setMedicineTypeFilter(val || 'all')}
+              renderInput={(params) => (
+                <TextField
+                  {...params}
+                  label="ประเภท (Type)"
+                  placeholder="ทุกประเภท"
+                  sx={{ '& .MuiOutlinedInput-root': { borderRadius: 1.5, bgcolor: '#f8fafc' } }}
+                />
+              )}
+              noOptionsText="ไม่พบประเภท"
+            />
+
+            <FormControl fullWidth size="small">
+              <InputLabel>ผู้บันทึก</InputLabel>
+              <Select
+                value={verifierFilter}
+                label="ผู้บันทึก"
+                onChange={(e) => setVerifierFilter(e.target.value)}
+                sx={{ borderRadius: 1.5, bgcolor: '#f8fafc' }}
+              >
+                <MenuItem value="all">ทุกคน ({verifierOptions.length})</MenuItem>
+                {verifierOptions.map((v) => (
+                  <MenuItem key={v} value={v}>
+                    {v}
+                  </MenuItem>
+                ))}
+              </Select>
+            </FormControl>
+
+            <FormControl fullWidth size="small">
+              <InputLabel>เรียงลำดับ</InputLabel>
+              <Select
+                value={sortBy}
+                label="เรียงลำดับ"
+                onChange={(e) =>
+                  setSortBy(
+                    e.target.value as
+                      | 'default'
+                      | 'latest_scan'
+                      | 'diff_abs_desc'
+                      | 'diff_under'
+                      | 'diff_over'
+                      | 'code_asc'
+                  )
+                }
+                sx={{ borderRadius: 1.5, bgcolor: '#f8fafc' }}
+              >
+                <MenuItem value="default">ค่าเริ่มต้น</MenuItem>
+                <MenuItem value="latest_scan">นับล่าสุดขึ้นก่อน</MenuItem>
+                <MenuItem value="diff_abs_desc">ผลต่างมากสุดขึ้นก่อน</MenuItem>
+                <MenuItem value="diff_under">ยอดขาดมากสุด (-)</MenuItem>
+                <MenuItem value="diff_over">ยอดเกินมากสุด (+)</MenuItem>
+                <MenuItem value="code_asc">เรียงตาม Code (A-Z)</MenuItem>
+              </Select>
+            </FormControl>
           </Box>
         </Box>
 
@@ -570,10 +868,8 @@ export const StockReconciliationView: React.FC<StockReconciliationViewProps> = (
                 visibleItems.map((row) => {
                   const sys = row.systemStockQty;
                   const phys = row.lastScannedQty;
-                  let diff: number | null = null;
-                  if (sys !== undefined && phys !== undefined) {
-                    diff = phys - sys;
-                  }
+                  const effectiveSys = sys ?? 0;
+                  const diff: number | null = phys !== undefined ? phys - effectiveSys : null;
 
                   const isMatch = diff === 0;
                   const isOver = diff !== null && diff > 0;
@@ -591,9 +887,24 @@ export const StockReconciliationView: React.FC<StockReconciliationViewProps> = (
                         {row.itemName}
                       </TableCell>
                       <TableCell align="center">
-                        <Typography variant="body2" sx={{ fontWeight: 700, color: sys !== undefined ? '#1e293b' : '#94a3b8' }}>
-                          {sys !== undefined ? `${sys} ${row.unitName || ''}` : '-'}
-                        </Typography>
+                        {sys !== undefined ? (
+                          <Typography variant="body2" sx={{ fontWeight: 700, color: '#1e293b' }}>
+                            {`${sys} ${row.unitName || ''}`}
+                          </Typography>
+                        ) : phys !== undefined ? (
+                          <Box>
+                            <Typography variant="body2" sx={{ fontWeight: 700, color: '#64748b' }}>
+                              {`0 ${row.unitName || ''}`}
+                            </Typography>
+                            <Typography variant="caption" sx={{ color: '#b45309', fontSize: '0.68rem', display: 'block' }}>
+                              ไม่มีในระบบหลัก
+                            </Typography>
+                          </Box>
+                        ) : (
+                          <Typography variant="body2" sx={{ fontWeight: 700, color: '#94a3b8' }}>
+                            -
+                          </Typography>
+                        )}
                       </TableCell>
                       <TableCell align="center">
                         <Typography variant="body2" sx={{ fontWeight: 800, color: phys !== undefined ? 'primary.main' : '#94a3b8' }}>
@@ -625,14 +936,10 @@ export const StockReconciliationView: React.FC<StockReconciliationViewProps> = (
                       <TableCell align="center">
                         {phys === undefined ? (
                           <Chip label="ยังไม่นับ" size="small" sx={{ fontWeight: 700, bgcolor: '#f1f5f9', color: '#64748b' }} />
-                        ) : sys === undefined ? (
-                          <Chip label="ไม่มีในระบบหลัก" size="small" sx={{ fontWeight: 700, bgcolor: '#fef3c7', color: '#b45309' }} />
                         ) : isMatch ? (
                           <Chip label="ตรงกัน" color="success" size="small" sx={{ fontWeight: 700 }} />
-                        ) : isOver ? (
-                          <Chip label={`เกิน +${diff}`} color="info" size="small" sx={{ fontWeight: 700 }} />
                         ) : (
-                          <Chip label={`ขาด ${diff}`} color="error" size="small" sx={{ fontWeight: 700 }} />
+                          <Chip label="ไม่ตรงกัน" color="error" size="small" sx={{ fontWeight: 700 }} />
                         )}
                       </TableCell>
                       <TableCell sx={{ fontWeight: 600, color: row.lastVerifiedBy ? '#0369a1' : '#94a3b8', fontSize: '0.82rem', whiteSpace: 'nowrap' }}>
@@ -735,36 +1042,64 @@ export const StockReconciliationView: React.FC<StockReconciliationViewProps> = (
                 display: 'flex',
                 flexWrap: 'wrap',
                 alignItems: 'center',
+                justifyContent: 'space-between',
                 gap: 1.5,
               }}
             >
-              <Chip
-                label={`รหัสทั้งหมดในไฟล์: ${previewMatchStats.total} Code`}
-                size="small"
-                sx={{ fontWeight: 700 }}
-              />
-              <Chip
-                label={`Map ตรงกับ Manual Master: ${previewMatchStats.matched} Code`}
-                size="small"
-                color="success"
-                sx={{ fontWeight: 700 }}
-              />
-              {previewMatchStats.unmatched > 0 && (
+              <Box sx={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 1 }}>
                 <Chip
-                  label={`ไม่พบใน Manual Master: ${previewMatchStats.unmatched} Code`}
+                  label={`รหัสทั้งหมดในไฟล์: ${previewMatchStats.total} Code`}
                   size="small"
-                  color="warning"
-                  sx={{ fontWeight: 700 }}
+                  variant={previewFilterMode === 'all' ? 'filled' : 'outlined'}
+                  onClick={() => setPreviewFilterMode('all')}
+                  sx={{ fontWeight: 700, cursor: 'pointer' }}
                 />
+                <Chip
+                  label={`Map ตรงกับ Manual Master: ${previewMatchStats.matched} Code`}
+                  size="small"
+                  color="success"
+                  variant={previewFilterMode === 'matched' ? 'filled' : 'outlined'}
+                  onClick={() => setPreviewFilterMode('matched')}
+                  sx={{ fontWeight: 700, cursor: 'pointer' }}
+                />
+                {previewMatchStats.unmatched > 0 && (
+                  <Chip
+                    label={`ไม่พบใน Manual Master: ${previewMatchStats.unmatched} Code (คลิกดู)`}
+                    size="small"
+                    color="warning"
+                    variant={previewFilterMode === 'unmatched' ? 'filled' : 'outlined'}
+                    onClick={() => setPreviewFilterMode('unmatched')}
+                    sx={{ fontWeight: 700, cursor: 'pointer' }}
+                  />
+                )}
+              </Box>
+
+              {previewMatchStats.unmatched > 0 && (
+                <Button
+                  size="small"
+                  variant="outlined"
+                  color="warning"
+                  startIcon={<DownloadRoundedIcon />}
+                  onClick={() =>
+                    exportUnmatchedSystemCodesToExcel(previewMatchStats.unmatchedItems, importFileName)
+                  }
+                  sx={{ borderRadius: '8px', fontWeight: 700, bgcolor: '#ffffff' }}
+                >
+                  ดาวน์โหลด Code ที่ไม่พบ ({previewMatchStats.unmatched})
+                </Button>
               )}
             </Box>
 
             {/* Preview Table */}
             <Box>
               <Typography variant="caption" sx={{ fontWeight: 700, color: 'text.secondary', display: 'block', mb: 1 }}>
-                ตัวอย่างผลการ Map 8 รายการแรก:
+                {previewFilterMode === 'unmatched'
+                  ? `รายการ Code ที่ไม่พบใน Manual Master ทั้งหมด (${previewMatchStats.unmatched} รายการ):`
+                  : previewFilterMode === 'matched'
+                  ? `ตัวอย่างรายการที่ Map ตรงกัน (แสดง ${displayedMappingPreviewRows.length} จาก ${previewMatchStats.matched} รายการ):`
+                  : `ตัวอย่างผลการ Map (แสดง ${displayedMappingPreviewRows.length} จาก ${previewMatchStats.total} รายการ — คลิกป้ายสีส้มด้านบนเพื่อดูเฉพาะ Code ที่ไม่พบ):`}
               </Typography>
-              <TableContainer sx={{ maxHeight: 260, borderRadius: 0, border: '1px solid #e2e8f0' }}>
+              <TableContainer sx={{ maxHeight: 300, borderRadius: 0, border: '1px solid #e2e8f0' }}>
                 <Table size="small" stickyHeader>
                   <TableHead>
                     <TableRow>
@@ -774,11 +1109,11 @@ export const StockReconciliationView: React.FC<StockReconciliationViewProps> = (
                     </TableRow>
                   </TableHead>
                   <TableBody>
-                    {mappedPreviewItems.slice(0, 8).map((item, idx) => {
+                    {displayedMappingPreviewRows.map((item, idx) => {
                       const codeKey = (item.itemCode || '').trim().toUpperCase();
                       const matchedMaster = masterLookupMap.get(codeKey);
                       return (
-                        <TableRow key={idx} hover>
+                        <TableRow key={`${codeKey}-${idx}`} hover>
                           <TableCell sx={{ fontFamily: 'monospace', fontWeight: 700 }}>
                             {item.itemCode}
                           </TableCell>
@@ -794,7 +1129,14 @@ export const StockReconciliationView: React.FC<StockReconciliationViewProps> = (
                                 </Typography>
                               </Box>
                             ) : (
-                              <Chip label="ไม่พบ Code นี้ใน Manual Master" color="warning" size="small" variant="outlined" sx={{ fontWeight: 600, height: 22 }} />
+                              <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, flexWrap: 'wrap' }}>
+                                <Chip label="ไม่พบใน Manual Master" color="warning" size="small" variant="outlined" sx={{ fontWeight: 700, height: 22 }} />
+                                {item.itemName && (
+                                  <Typography variant="caption" sx={{ fontWeight: 600, color: '#475569' }}>
+                                    {item.itemName}
+                                  </Typography>
+                                )}
+                              </Box>
                             )}
                           </TableCell>
                         </TableRow>

@@ -373,7 +373,9 @@ export const IPadScanner: FC<IPadScannerProps> = ({ masterItems, onScanResult, c
       ' (' + now.toISOString().split('T')[0] + ')';
 
     const systemStockQty = lastResult.item?.systemStockQty;
-    const diffQty = systemStockQty !== undefined ? parsedQuantity - systemStockQty : undefined;
+    const effectiveSystemStockQty = lastResult.item ? (systemStockQty ?? 0) : undefined;
+    const diffQty =
+      effectiveSystemStockQty !== undefined ? parsedQuantity - effectiveSystemStockQty : undefined;
     const verifiedBy = currentUser
       ? `${currentUser.employeeId} - ${currentUser.fullName}`
       : 'iPad Station';
@@ -402,8 +404,24 @@ export const IPadScanner: FC<IPadScannerProps> = ({ masterItems, onScanResult, c
       };
 
       onScanResult(finalizedResult);
+      if (lastResult.item) {
+        setLastResult((prev) =>
+          prev && prev.item
+            ? {
+                ...prev,
+                item: {
+                  ...prev.item,
+                  lastScannedQty: parsedQuantity,
+                  lastScannedAt: now.toISOString(),
+                  lastComment: comment.trim(),
+                  lastVerifiedBy: verifiedBy,
+                },
+              }
+            : prev
+        );
+      }
       const diffText = diffQty !== undefined
-        ? ` (ระบบหลัก: ${systemStockQty}, ผลต่าง: ${diffQty === 0 ? 'ตรงกันพอดี' : diffQty > 0 ? `+${diffQty} เกิน` : `${diffQty} ขาด`})`
+        ? ` (ระบบหลัก: ${systemStockQty !== undefined ? systemStockQty : '0 (ไม่มีในระบบหลัก)'}, ผลต่าง: ${diffQty === 0 ? 'ตรงกันพอดี' : diffQty > 0 ? `+${diffQty} เกิน` : `${diffQty} ขาด`})`
         : '';
       setSaveSuccessMsg(`บันทึกเรียบร้อย: ${lastResult.item ? lastResult.item.itemName : lastResult.scannedCode} จำนวน ${parsedQuantity} ${lastResult.item?.unitName || 'หน่วย'}${diffText}`);
       setIsSaved(true);
@@ -1031,137 +1049,163 @@ export const IPadScanner: FC<IPadScannerProps> = ({ masterItems, onScanResult, c
                 </Typography>
               )}
 
-              {/* Live Comparison Box: ยอดระบบหลัก vs รอบนี้ vs ผลต่าง */}
-              {lastResult.item && (
-                <Paper
-                  elevation={0}
-                  sx={{
-                    p: 2,
-                    mb: 2,
-                    borderRadius: 3,
-                    bgcolor: '#ffffff',
-                    border: '1.5px solid #e2e8f0',
-                    boxShadow: '0 2px 8px rgba(0,0,0,0.04)',
-                  }}
-                >
-                  <Typography variant="caption" sx={{ fontWeight: 800, color: '#475569', textTransform: 'uppercase', letterSpacing: 0.5, display: 'block', mb: 1.5 }}>
-                    📊 เปรียบเทียบยอดระบบหลัก & นับจริง (Stock Reconciliation)
-                  </Typography>
+              {/* Live Comparison Box: ยอดระบบหลัก vs ยอดนับล่าสุด (ถ้าเคยนับ) vs รอบนี้ vs ผลต่าง */}
+              {lastResult.item && (() => {
+                const hasPrevCount = lastResult.item.lastScannedQty !== undefined;
+                const colSize = hasPrevCount ? { xs: 6, sm: 3 } : { xs: 4, sm: 4 };
+                const sys = lastResult.item.systemStockQty;
+                const activeCountForDiff = parsedQuantity !== null ? parsedQuantity : lastResult.item.lastScannedQty;
+                const isShowingPrevDiff = parsedQuantity === null && hasPrevCount;
 
-                  <Grid container spacing={{ xs: 1, sm: 1.5 }} sx={{ alignItems: 'stretch' }}>
-                    {/* ยอดในระบบหลัก */}
-                    <Grid size={{ xs: 4, sm: 4 }}>
-                      <Box sx={{ p: { xs: 1, sm: 1.5 }, height: '100%', borderRadius: 2.5, bgcolor: '#f8fafc', border: '1px solid #e2e8f0', textAlign: 'center' }}>
-                        <Typography variant="caption" sx={{ color: '#64748b', fontWeight: 700, display: 'block', fontSize: { xs: '0.66rem', sm: '0.72rem' } }}>
-                          ยอดระบบหลัก
-                        </Typography>
-                        <Typography variant="h5" sx={{ fontWeight: 800, color: '#0f172a', mt: 0.3, fontSize: { xs: '1.15rem', sm: '1.5rem' } }}>
-                          {lastResult.item.systemStockQty !== undefined ? lastResult.item.systemStockQty : '-'}
-                        </Typography>
-                        <Typography variant="caption" sx={{ color: '#94a3b8', fontSize: '0.68rem' }}>
-                          {lastResult.item.unitName || 'หน่วย'}
-                        </Typography>
-                      </Box>
-                    </Grid>
+                return (
+                  <Paper
+                    elevation={0}
+                    sx={{
+                      p: { xs: 1.5, sm: 2 },
+                      mb: 2,
+                      borderRadius: '14px',
+                      bgcolor: '#ffffff',
+                      border: '1.5px solid #e2e8f0',
+                      boxShadow: '0 2px 8px rgba(0,0,0,0.04)',
+                    }}
+                  >
+                    <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 1, mb: 1.5 }}>
+                      <Typography variant="caption" sx={{ fontWeight: 800, color: '#475569', textTransform: 'uppercase', letterSpacing: 0.5 }}>
+                        📊 เปรียบเทียบยอดระบบหลัก & นับจริง (Stock Reconciliation)
+                      </Typography>
+                      {hasPrevCount && (
+                        <Chip
+                          size="small"
+                          color="warning"
+                          label={`เคยนับแล้ว • ยอดล่าสุด ${lastResult.item.lastScannedQty} ${lastResult.item.unitName || 'หน่วย'}`}
+                          sx={{ fontWeight: 800, fontSize: '0.72rem', height: 24 }}
+                        />
+                      )}
+                    </Box>
 
-                    {/* ยอดที่นับได้จริงรอบนี้ */}
-                    <Grid size={{ xs: 4, sm: 4 }}>
-                      <Box sx={{ p: { xs: 1, sm: 1.5 }, height: '100%', borderRadius: 2.5, bgcolor: alpha('#0284c7', 0.08), border: '1.5px solid #0284c7', textAlign: 'center' }}>
-                        <Typography variant="caption" sx={{ color: 'primary.dark', fontWeight: 800, display: 'block', fontSize: { xs: '0.66rem', sm: '0.72rem' } }}>
-                          นับจริงรอบนี้
-                        </Typography>
-                        <Typography variant="h5" sx={{ fontWeight: 800, color: parsedQuantity !== null ? 'primary.main' : '#94a3b8', mt: 0.3, fontSize: { xs: '1.15rem', sm: '1.5rem' } }}>
-                          {parsedQuantity !== null ? parsedQuantity : '-'}
-                        </Typography>
-                        <Typography variant="caption" sx={{ color: 'primary.dark', fontSize: '0.68rem', fontWeight: 600 }}>
-                          {lastResult.item.unitName || 'หน่วย'}
-                        </Typography>
-                      </Box>
-                    </Grid>
+                    <Grid container spacing={{ xs: 1, sm: 1.5 }} sx={{ alignItems: 'stretch' }}>
+                      {/* 1. ยอดในระบบหลัก */}
+                      <Grid size={colSize}>
+                        <Box sx={{ p: { xs: 1, sm: 1.5 }, height: '100%', borderRadius: '12px', bgcolor: '#f8fafc', border: '1px solid #e2e8f0', textAlign: 'center' }}>
+                          <Typography variant="caption" sx={{ color: '#64748b', fontWeight: 700, display: 'block', fontSize: { xs: '0.68rem', sm: '0.72rem' } }}>
+                            ยอดระบบหลัก
+                          </Typography>
+                          <Typography variant="h5" sx={{ fontWeight: 800, color: sys !== undefined ? '#0f172a' : '#64748b', mt: 0.3, fontSize: { xs: '1.2rem', sm: '1.5rem' } }}>
+                            {sys !== undefined ? sys : 0}
+                          </Typography>
+                          <Typography variant="caption" sx={{ color: sys !== undefined ? '#94a3b8' : '#b45309', fontSize: '0.68rem', fontWeight: sys !== undefined ? 400 : 600 }}>
+                            {sys !== undefined ? (lastResult.item.unitName || 'หน่วย') : 'ไม่มีในระบบหลัก'}
+                          </Typography>
+                        </Box>
+                      </Grid>
 
-                    {/* ผลต่าง Diff */}
-                    <Grid size={{ xs: 4, sm: 4 }}>
-                      {(() => {
-                        const sys = lastResult.item.systemStockQty;
-                        if (sys === undefined) {
-                          return (
-                            <Box sx={{ p: { xs: 1, sm: 1.5 }, height: '100%', borderRadius: 2.5, bgcolor: '#f1f5f9', border: '1px solid #cbd5e1', textAlign: 'center' }}>
-                              <Typography variant="caption" sx={{ color: '#64748b', fontWeight: 700, display: 'block', fontSize: { xs: '0.66rem', sm: '0.72rem' } }}>
-                                ผลต่าง (Diff)
-                              </Typography>
-                              <Typography variant="subtitle2" sx={{ fontWeight: 700, color: '#64748b', mt: 0.8, fontSize: { xs: '0.72rem', sm: '0.875rem' } }}>
-                                ยังไม่ระบุ
-                              </Typography>
-                            </Box>
-                          );
-                        }
-                        if (parsedQuantity === null) {
-                          return (
-                            <Box sx={{ p: { xs: 1, sm: 1.5 }, height: '100%', borderRadius: 2.5, bgcolor: '#f8fafc', border: '1px dashed #cbd5e1', textAlign: 'center' }}>
-                              <Typography variant="caption" sx={{ color: '#64748b', fontWeight: 700, display: 'block', fontSize: { xs: '0.66rem', sm: '0.72rem' } }}>
-                                ผลต่าง (Diff)
-                              </Typography>
-                              <Typography variant="subtitle2" sx={{ fontWeight: 700, color: '#94a3b8', mt: 0.8, fontSize: { xs: '0.72rem', sm: '0.875rem' } }}>
-                                รอระบุจำนวน
-                              </Typography>
-                            </Box>
-                          );
-                        }
-                        const diff = parsedQuantity - sys;
-                        const isMatch = diff === 0;
-                        const isOver = diff > 0;
-                        return (
-                          <Box
-                            sx={{
-                              p: 1.5,
-                              borderRadius: 2.5,
-                              bgcolor: isMatch ? '#f0fdf4' : isOver ? '#eff6ff' : '#fef2f2',
-                              border: '1.5px solid',
-                              borderColor: isMatch ? '#10b981' : isOver ? '#3b82f6' : '#ef4444',
-                              textAlign: 'center',
-                            }}
-                          >
-                            <Typography
-                              variant="caption"
-                              sx={{
-                                color: isMatch ? '#059669' : isOver ? '#1d4ed8' : '#b91c1c',
-                                fontWeight: 800,
-                                display: 'block',
-                                fontSize: '0.72rem',
-                              }}
-                            >
-                              {isMatch ? 'ยอดตรงกันพอดี' : isOver ? 'ยอดเกินระบบ (+)' : 'ยอดขาดหาย (-)'}
+                      {/* 2. ยอดนับล่าสุด (แสดงเมื่อรายการนี้เคยนับไปแล้ว) */}
+                      {hasPrevCount && (
+                        <Grid size={colSize}>
+                          <Box sx={{ p: { xs: 1, sm: 1.5 }, height: '100%', borderRadius: '12px', bgcolor: '#fffbeb', border: '1.5px solid #f59e0b', textAlign: 'center' }}>
+                            <Typography variant="caption" sx={{ color: '#b45309', fontWeight: 800, display: 'block', fontSize: { xs: '0.68rem', sm: '0.72rem' } }}>
+                              ยอดนับล่าสุด
                             </Typography>
-                            <Typography
-                              variant="h5"
-                              sx={{
-                                fontWeight: 800,
-                                color: isMatch ? '#065f46' : isOver ? '#1e40af' : '#991b1b',
-                                mt: 0.3,
-                              }}
-                            >
-                              {isMatch ? '0' : isOver ? `+${diff}` : diff}
+                            <Typography variant="h5" sx={{ fontWeight: 800, color: '#d97706', mt: 0.3, fontSize: { xs: '1.2rem', sm: '1.5rem' } }}>
+                              {lastResult.item.lastScannedQty}
                             </Typography>
-                            <Typography variant="caption" sx={{ color: '#64748b', fontSize: '0.68rem', fontWeight: 600 }}>
+                            <Typography variant="caption" sx={{ color: '#b45309', fontSize: '0.68rem', fontWeight: 600 }}>
                               {lastResult.item.unitName || 'หน่วย'}
                             </Typography>
                           </Box>
-                        );
-                      })()}
+                        </Grid>
+                      )}
+
+                      {/* 3. ยอดที่นับได้จริงรอบนี้ */}
+                      <Grid size={colSize}>
+                        <Box sx={{ p: { xs: 1, sm: 1.5 }, height: '100%', borderRadius: '12px', bgcolor: alpha('#0284c7', 0.08), border: '1.5px solid #0284c7', textAlign: 'center' }}>
+                          <Typography variant="caption" sx={{ color: 'primary.dark', fontWeight: 800, display: 'block', fontSize: { xs: '0.68rem', sm: '0.72rem' } }}>
+                            นับจริงรอบนี้
+                          </Typography>
+                          <Typography variant="h5" sx={{ fontWeight: 800, color: parsedQuantity !== null ? 'primary.main' : '#94a3b8', mt: 0.3, fontSize: { xs: '1.2rem', sm: '1.5rem' } }}>
+                            {parsedQuantity !== null ? parsedQuantity : '-'}
+                          </Typography>
+                          <Typography variant="caption" sx={{ color: 'primary.dark', fontSize: '0.68rem', fontWeight: 600 }}>
+                            {lastResult.item.unitName || 'หน่วย'}
+                          </Typography>
+                        </Box>
+                      </Grid>
+
+                      {/* 4. ผลต่าง Diff */}
+                      <Grid size={colSize}>
+                        {(() => {
+                          if (activeCountForDiff === undefined || activeCountForDiff === null) {
+                            return (
+                              <Box sx={{ p: { xs: 1, sm: 1.5 }, height: '100%', borderRadius: '12px', bgcolor: '#f8fafc', border: '1px dashed #cbd5e1', textAlign: 'center' }}>
+                                <Typography variant="caption" sx={{ color: '#64748b', fontWeight: 700, display: 'block', fontSize: { xs: '0.68rem', sm: '0.72rem' } }}>
+                                  ผลต่าง (Diff)
+                                </Typography>
+                                <Typography variant="subtitle2" sx={{ fontWeight: 700, color: '#94a3b8', mt: 0.8, fontSize: { xs: '0.74rem', sm: '0.875rem' } }}>
+                                  รอระบุจำนวน
+                                </Typography>
+                              </Box>
+                            );
+                          }
+                          const effectiveSys = sys ?? 0;
+                          const diff = activeCountForDiff - effectiveSys;
+                          const isMatch = diff === 0;
+                          const isOver = diff > 0;
+                          return (
+                            <Box
+                              sx={{
+                                p: { xs: 1, sm: 1.5 },
+                                height: '100%',
+                                borderRadius: '12px',
+                                bgcolor: isMatch ? '#f0fdf4' : isOver ? '#eff6ff' : '#fef2f2',
+                                border: '1.5px solid',
+                                borderColor: isMatch ? '#10b981' : isOver ? '#3b82f6' : '#ef4444',
+                                textAlign: 'center',
+                              }}
+                            >
+                              <Typography
+                                variant="caption"
+                                sx={{
+                                  color: isMatch ? '#059669' : isOver ? '#1d4ed8' : '#b91c1c',
+                                  fontWeight: 800,
+                                  display: 'block',
+                                  fontSize: { xs: '0.66rem', sm: '0.72rem' },
+                                }}
+                              >
+                                {isMatch ? 'ยอดตรงกันพอดี' : isOver ? 'ยอดเกิน (+)' : 'ยอดขาด (-)'}
+                                {isShowingPrevDiff ? ' (ล่าสุด)' : ''}
+                              </Typography>
+                              <Typography
+                                variant="h5"
+                                sx={{
+                                  fontWeight: 800,
+                                  color: isMatch ? '#065f46' : isOver ? '#1e40af' : '#991b1b',
+                                  mt: 0.3,
+                                  fontSize: { xs: '1.2rem', sm: '1.5rem' },
+                                }}
+                              >
+                                {isMatch ? '0' : isOver ? `+${diff}` : diff}
+                              </Typography>
+                              <Typography variant="caption" sx={{ color: '#64748b', fontSize: '0.68rem', fontWeight: 600 }}>
+                                {lastResult.item.unitName || 'หน่วย'}
+                              </Typography>
+                            </Box>
+                          );
+                        })()}
+                      </Grid>
                     </Grid>
-                  </Grid>
-                </Paper>
-              )}
+                  </Paper>
+                );
+              })()}
 
               {/* Last Scanned History Badge */}
               {lastResult.item && lastResult.item.lastScannedQty !== undefined && (
                 <Box
                   sx={{
-                    p: 1.2,
+                    p: 1.25,
                     mb: 2,
-                    borderRadius: 2,
-                    bgcolor: alpha('#0284c7', 0.05),
-                    border: '1px dashed #94a3b8',
+                    borderRadius: '10px',
+                    bgcolor: '#fffbeb',
+                    border: '1px dashed #f59e0b',
                     display: 'flex',
                     alignItems: 'center',
                     justifyContent: 'space-between',
@@ -1170,11 +1214,11 @@ export const IPadScanner: FC<IPadScannerProps> = ({ masterItems, onScanResult, c
                   }}
                 >
                   <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
-                    <NumbersRoundedIcon sx={{ fontSize: 18, color: '#64748b' }} />
-                    <Typography variant="body2" sx={{ fontWeight: 600, color: '#334155', fontSize: '0.85rem' }}>
-                      ประวัตินับรอบก่อนหน้า: <strong style={{ color: '#0f172a' }}>{lastResult.item.lastScannedQty}</strong> {lastResult.item.unitName || 'หน่วย'}
+                    <NumbersRoundedIcon sx={{ fontSize: 18, color: '#d97706' }} />
+                    <Typography variant="body2" sx={{ fontWeight: 600, color: '#78350f', fontSize: '0.85rem' }}>
+                      ประวัตินับล่าสุด: <strong style={{ color: '#b45309' }}>{lastResult.item.lastScannedQty}</strong> {lastResult.item.unitName || 'หน่วย'}
                       {lastResult.item.lastComment && (
-                        <span style={{ color: '#64748b', marginLeft: 6 }}>
+                        <span style={{ color: '#92400e', marginLeft: 6 }}>
                           ({lastResult.item.lastComment})
                         </span>
                       )}

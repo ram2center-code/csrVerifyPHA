@@ -512,12 +512,20 @@ export const exportScanHistoryToExcel = (
     };
 
     if (includeSystemDiff) {
-      row['ยอดในระบบหลัก (System)'] = log.systemStockQty !== undefined ? log.systemStockQty : '-';
-      row['ผลต่าง (Diff)'] =
+      const effectiveSys =
+        log.systemStockQty !== undefined ? log.systemStockQty : log.found ? 0 : undefined;
+      const effectiveDiff =
         log.diffQty !== undefined
-          ? log.diffQty > 0
-            ? `+${log.diffQty}`
-            : log.diffQty
+          ? log.diffQty
+          : effectiveSys !== undefined && log.quantity !== undefined
+          ? log.quantity - effectiveSys
+          : undefined;
+      row['ยอดในระบบหลัก (System)'] = effectiveSys !== undefined ? effectiveSys : '-';
+      row['ผลต่าง (Diff)'] =
+        effectiveDiff !== undefined
+          ? effectiveDiff > 0
+            ? `+${effectiveDiff}`
+            : effectiveDiff
           : '-';
     }
 
@@ -740,6 +748,24 @@ export const buildSystemStockItemsFromMapping = (
 
   const map = new Map<string, SystemStockImportItem>();
 
+  // ตรวจหาคอลัมน์ชื่อสินค้า (ถ้ามีในไฟล์ระบบ Main) เพื่อแสดงให้ดูเวลาตรวจ Code ที่ไม่พบ
+  const sampleKeys = rows.length > 0 ? Object.keys(rows[0]) : [];
+  const normalize = (s: string) => s.trim().toLowerCase().replace(/[\s_.-]/g, '');
+  const nameCol = sampleKeys.find((h) => {
+    if (h === codeCol || h === qtyCol) return false;
+    const n = normalize(h);
+    return (
+      n === 'name' ||
+      n === 'itemname' ||
+      n === 'description' ||
+      n.includes('ชื่อ') ||
+      n.includes('รายการ') ||
+      n.includes('drugname') ||
+      n.includes('medname') ||
+      n.includes('productname')
+    );
+  });
+
   for (const row of rows) {
     const rawCode = String(row[codeCol] ?? '').trim();
     if (!rawCode) continue;
@@ -747,6 +773,7 @@ export const buildSystemStockItemsFromMapping = (
     const rawQtyStr = String(row[qtyCol] ?? '').replace(/,/g, '').trim();
     const parsedQty = parseFloat(rawQtyStr);
     const qty = isNaN(parsedQty) ? 0 : parsedQty;
+    const rawName = nameCol ? cleanExcelValue(row[nameCol]) : '';
 
     const mapKey = rawCode.toUpperCase();
     const existing = map.get(mapKey);
@@ -755,9 +782,13 @@ export const buildSystemStockItemsFromMapping = (
       existing.systemStockQty = sumDuplicates
         ? Number((existing.systemStockQty + qty).toFixed(4))
         : qty;
+      if (!existing.itemName && rawName) {
+        existing.itemName = rawName;
+      }
     } else {
       map.set(mapKey, {
         itemCode: rawCode,
+        itemName: rawName || undefined,
         systemStockQty: qty,
       });
     }
@@ -825,13 +856,10 @@ export const exportReconciliationReportToExcel = (items: MasterItem[]) => {
     let diff: number | null = null;
     let diffStatus = 'ยังไม่ได้นับจริง';
 
-    if (systemQty !== null && physicalQty !== null) {
-      diff = physicalQty - systemQty;
-      if (diff === 0) diffStatus = 'ตรงกันพอดี (MATCH)';
-      else if (diff > 0) diffStatus = `ยอดเกิน +${diff}`;
-      else diffStatus = `ยอดขาด ${diff}`;
-    } else if (physicalQty !== null && systemQty === null) {
-      diffStatus = 'ไม่มีข้อมูลในระบบหลัก';
+    if (physicalQty !== null) {
+      const effectiveSystemQty = systemQty !== null ? systemQty : 0;
+      diff = physicalQty - effectiveSystemQty;
+      diffStatus = diff === 0 ? 'ตรงกัน' : 'ไม่ตรงกัน';
     }
 
     return {
@@ -839,7 +867,7 @@ export const exportReconciliationReportToExcel = (items: MasterItem[]) => {
       'Code (รหัส)': item.itemCode || '',
       'Name (ชื่อยา / เวชภัณฑ์)': item.itemName || '',
       'ประเภท (Type)': item.medicineType || '',
-      'ยอดในระบบหลัก (System)': systemQty !== null ? systemQty : '-',
+      'ยอดในระบบหลัก (System)': systemQty !== null ? systemQty : physicalQty !== null ? 0 : '-',
       'ยอดนับจริง (Physical)': physicalQty !== null ? physicalQty : '-',
       'ผลต่าง (Diff)': diff !== null ? (diff > 0 ? `+${diff}` : diff) : '-',
       'สถานะการกระทบยอด': diffStatus,
@@ -984,6 +1012,54 @@ export const exportHistoryClearLogsToExcel = (logs: HistoryClearAuditLog[]): boo
 
   const dateStr = new Date().toISOString().split('T')[0];
   const fileName = `History_Clear_Audit_Logs_${dateStr}.xlsx`;
+
+  const wbout = XLSX.write(wb, { bookType: 'xlsx', type: 'array' });
+  const blob = new Blob([wbout], {
+    type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = fileName;
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  return true;
+};
+
+/**
+ * 9. Export รายการ Code จากระบบ Main ที่ไม่พบใน Manual Master ออกเป็นไฟล์ Excel
+ */
+export const exportUnmatchedSystemCodesToExcel = (
+  unmatchedItems: SystemStockImportItem[],
+  sourceFileName: string = 'MainSystemStock'
+): boolean => {
+  if (!unmatchedItems || unmatchedItems.length === 0) return false;
+
+  const exportRows = unmatchedItems.map((item, idx) => ({
+    'ลำดับ': idx + 1,
+    'Code (จากระบบ Main)': item.itemCode || item.barcode || '-',
+    'ชื่อรายการ (จากไฟล์ระบบ Main)': item.itemName || '-',
+    'ยอดคงคลังในระบบ Main': item.systemStockQty,
+    'สถานะ': 'ไม่พบ Code นี้ใน Manual Master',
+  }));
+
+  const ws = XLSX.utils.json_to_sheet(exportRows);
+  ws['!cols'] = [
+    { wch: 8 },
+    { wch: 22 },
+    { wch: 44 },
+    { wch: 22 },
+    { wch: 30 },
+  ];
+
+  const wb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb, ws, 'UnmatchedCodes');
+
+  const baseName = sourceFileName.replace(/\.[^.]+$/, '');
+  const dateStr = new Date().toISOString().split('T')[0];
+  const fileName = `Unmatched_Main_Codes_${baseName}_${dateStr}.xlsx`;
 
   const wbout = XLSX.write(wb, { bookType: 'xlsx', type: 'array' });
   const blob = new Blob([wbout], {
