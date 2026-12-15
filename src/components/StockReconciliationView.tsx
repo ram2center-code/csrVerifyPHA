@@ -69,11 +69,12 @@ export const StockReconciliationView: React.FC<StockReconciliationViewProps> = (
   const [importing, setImporting] = useState(false);
   const [importProgress, setImportProgress] = useState(0);
   const [searchFilter, setSearchFilter] = useState('');
-  const [searchField, setSearchField] = useState<'all' | 'itemCode' | 'barcode' | 'itemName' | 'verifier'>('all');
+  const [searchField, setSearchField] = useState<'all' | 'itemCode' | 'barcode' | 'itemName' | 'location' | 'verifier'>('all');
   const [statusFilter, setStatusFilter] = useState<
     'all' | 'counted' | 'match' | 'diff' | 'over' | 'under' | 'not_in_main' | 'uncounted'
   >('all');
   const [medicineTypeFilter, setMedicineTypeFilter] = useState<string>('all');
+  const [locationFilter, setLocationFilter] = useState<string>('all');
   const [verifierFilter, setVerifierFilter] = useState<string>('all');
   const [sortBy, setSortBy] = useState<
     'default' | 'latest_scan' | 'diff_abs_desc' | 'diff_under' | 'diff_over' | 'code_asc'
@@ -88,6 +89,7 @@ export const StockReconciliationView: React.FC<StockReconciliationViewProps> = (
   const [rawRows, setRawRows] = useState<Record<string, any>[]>([]);
   const [selectedCodeCol, setSelectedCodeCol] = useState('');
   const [selectedQtyCol, setSelectedQtyCol] = useState('');
+  const [selectedLocationCol, setSelectedLocationCol] = useState('');
   const [sumDuplicates, setSumDuplicates] = useState(true);
   const [previewFilterMode, setPreviewFilterMode] = useState<'all' | 'matched' | 'unmatched'>('all');
 
@@ -110,8 +112,14 @@ export const StockReconciliationView: React.FC<StockReconciliationViewProps> = (
   // คำนวณรายการที่พร้อม Map แบบ Live Preview
   const mappedPreviewItems = useMemo(() => {
     if (!selectedCodeCol || !selectedQtyCol || rawRows.length === 0) return [];
-    return buildSystemStockItemsFromMapping(rawRows, selectedCodeCol, selectedQtyCol, sumDuplicates);
-  }, [rawRows, selectedCodeCol, selectedQtyCol, sumDuplicates]);
+    return buildSystemStockItemsFromMapping(
+      rawRows,
+      selectedCodeCol,
+      selectedQtyCol,
+      sumDuplicates,
+      selectedLocationCol
+    );
+  }, [rawRows, selectedCodeCol, selectedQtyCol, sumDuplicates, selectedLocationCol]);
 
   const previewMatchStats = useMemo(() => {
     const matchedItems: typeof mappedPreviewItems = [];
@@ -173,6 +181,7 @@ export const StockReconciliationView: React.FC<StockReconciliationViewProps> = (
       setRawRows(rows);
       setSelectedCodeCol(detected.codeCol);
       setSelectedQtyCol(detected.qtyCol);
+      setSelectedLocationCol(detected.locationCol);
       setSumDuplicates(true);
       setPreviewFilterMode('all');
       setMappingOpen(true);
@@ -251,6 +260,15 @@ export const StockReconciliationView: React.FC<StockReconciliationViewProps> = (
     return Array.from(set).sort((a, b) => a.localeCompare(b, 'th'));
   }, [masterItems]);
 
+  const locationOptions = useMemo(() => {
+    const set = new Set<string>();
+    masterItems.forEach((i) => {
+      const loc = (i.location || '').trim();
+      if (loc) set.add(loc);
+    });
+    return Array.from(set).sort((a, b) => a.localeCompare(b, 'th'));
+  }, [masterItems]);
+
   const verifierOptions = useMemo(() => {
     const set = new Set<string>();
     masterItems.forEach((i) => {
@@ -265,6 +283,7 @@ export const StockReconciliationView: React.FC<StockReconciliationViewProps> = (
     searchField !== 'all' ||
     statusFilter !== 'all' ||
     medicineTypeFilter !== 'all' ||
+    locationFilter !== 'all' ||
     verifierFilter !== 'all' ||
     sortBy !== 'default';
 
@@ -273,6 +292,7 @@ export const StockReconciliationView: React.FC<StockReconciliationViewProps> = (
     setSearchField('all');
     setStatusFilter('all');
     setMedicineTypeFilter('all');
+    setLocationFilter('all');
     setVerifierFilter('all');
     setSortBy('default');
   };
@@ -297,6 +317,10 @@ export const StockReconciliationView: React.FC<StockReconciliationViewProps> = (
         return false;
       }
 
+      if (locationFilter !== 'all' && (item.location || '').trim() !== locationFilter) {
+        return false;
+      }
+
       if (verifierFilter !== 'all' && (item.lastVerifiedBy || '').trim() !== verifierFilter) {
         return false;
       }
@@ -305,6 +329,7 @@ export const StockReconciliationView: React.FC<StockReconciliationViewProps> = (
         if (searchField === 'itemCode' && !item.itemCode.toLowerCase().includes(q)) return false;
         if (searchField === 'barcode' && !(item.barcode || '').toLowerCase().includes(q)) return false;
         if (searchField === 'itemName' && !item.itemName.toLowerCase().includes(q)) return false;
+        if (searchField === 'location' && !(item.location || '').toLowerCase().includes(q)) return false;
         if (searchField === 'verifier' && !(item.lastVerifiedBy || '').toLowerCase().includes(q)) return false;
         if (
           searchField === 'all' &&
@@ -312,6 +337,7 @@ export const StockReconciliationView: React.FC<StockReconciliationViewProps> = (
             item.itemName.toLowerCase().includes(q) ||
             item.itemCode.toLowerCase().includes(q) ||
             (item.barcode || '').toLowerCase().includes(q) ||
+            (item.location || '').toLowerCase().includes(q) ||
             (item.medicineType || '').toLowerCase().includes(q) ||
             (item.lastVerifiedBy || '').toLowerCase().includes(q)
           )
@@ -359,7 +385,7 @@ export const StockReconciliationView: React.FC<StockReconciliationViewProps> = (
       if (sortBy === 'diff_over') return dB - dA;
       return 0;
     });
-  }, [masterItems, searchFilter, searchField, statusFilter, medicineTypeFilter, verifierFilter, sortBy]);
+  }, [masterItems, searchFilter, searchField, statusFilter, medicineTypeFilter, locationFilter, verifierFilter, sortBy]);
 
   const visibleItems =
     displayLimit === 'all' ? filteredItems : filteredItems.slice(0, displayLimit);
@@ -637,6 +663,15 @@ export const StockReconciliationView: React.FC<StockReconciliationViewProps> = (
                   sx={{ fontWeight: 700 }}
                 />
               )}
+              {locationFilter !== 'all' && (
+                <Chip
+                  label={`Location: ${locationFilter}`}
+                  onDelete={() => setLocationFilter('all')}
+                  size="small"
+                  variant="outlined"
+                  sx={{ fontWeight: 700, borderColor: '#0d9488', color: '#0f766e' }}
+                />
+              )}
               {verifierFilter !== 'all' && (
                 <Chip
                   label={`ผู้บันทึก: ${verifierFilter}`}
@@ -696,7 +731,8 @@ export const StockReconciliationView: React.FC<StockReconciliationViewProps> = (
               gridTemplateColumns: {
                 xs: '1fr',
                 sm: 'repeat(2, 1fr)',
-                lg: '2fr 1fr 1.25fr 1.2fr 1.2fr 1.2fr',
+                md: 'repeat(3, 1fr)',
+                lg: '2fr 1fr 1.2fr 1.1fr 1.1fr 1.1fr 1.1fr',
               },
               gap: 1.5,
             }}
@@ -711,9 +747,11 @@ export const StockReconciliationView: React.FC<StockReconciliationViewProps> = (
                   ? 'ค้นหาเฉพาะ BARCODE...'
                   : searchField === 'itemName'
                   ? 'ค้นหาเฉพาะชื่อยา / เวชภัณฑ์...'
+                  : searchField === 'location'
+                  ? 'ค้นหาเฉพาะ Location / ชั้นวาง...'
                   : searchField === 'verifier'
                   ? 'ค้นหาเฉพาะชื่อหรือรหัสผู้บันทึก...'
-                  : 'ค้นหาชื่อยา/เวชภัณฑ์, รหัส, บาร์โค้ด หรือผู้บันทึก...'
+                  : 'ค้นหาชื่อยา/เวชภัณฑ์, รหัส, บาร์โค้ด, Location หรือผู้บันทึก...'
               }
               value={searchFilter}
               onChange={(e) => setSearchFilter(e.target.value)}
@@ -735,7 +773,7 @@ export const StockReconciliationView: React.FC<StockReconciliationViewProps> = (
                 value={searchField}
                 label="ค้นหาจาก"
                 onChange={(e) =>
-                  setSearchField(e.target.value as 'all' | 'itemCode' | 'barcode' | 'itemName' | 'verifier')
+                  setSearchField(e.target.value as 'all' | 'itemCode' | 'barcode' | 'itemName' | 'location' | 'verifier')
                 }
                 sx={{ borderRadius: 1.5, bgcolor: '#f8fafc' }}
               >
@@ -743,6 +781,7 @@ export const StockReconciliationView: React.FC<StockReconciliationViewProps> = (
                 <MenuItem value="itemCode">Code (รหัส)</MenuItem>
                 <MenuItem value="barcode">BARCODE</MenuItem>
                 <MenuItem value="itemName">Name (ชื่อรายการ)</MenuItem>
+                <MenuItem value="location">Location (ที่จัดเก็บ)</MenuItem>
                 <MenuItem value="verifier">ผู้บันทึก</MenuItem>
               </Select>
             </FormControl>
@@ -792,6 +831,22 @@ export const StockReconciliationView: React.FC<StockReconciliationViewProps> = (
                 />
               )}
               noOptionsText="ไม่พบประเภท"
+            />
+
+            <Autocomplete
+              size="small"
+              options={locationOptions}
+              value={locationFilter === 'all' ? null : locationFilter}
+              onChange={(_, val) => setLocationFilter(val || 'all')}
+              renderInput={(params) => (
+                <TextField
+                  {...params}
+                  label={`Location (${locationOptions.length})`}
+                  placeholder="ทุก Location"
+                  sx={{ '& .MuiOutlinedInput-root': { borderRadius: 1.5, bgcolor: '#f8fafc' } }}
+                />
+              )}
+              noOptionsText="ไม่พบ Location"
             />
 
             <FormControl fullWidth size="small">
@@ -847,6 +902,7 @@ export const StockReconciliationView: React.FC<StockReconciliationViewProps> = (
                 <TableCell sx={{ fontWeight: 700, bgcolor: '#f8fafc' }}>BARCODE</TableCell>
                 <TableCell sx={{ fontWeight: 700, bgcolor: '#f8fafc' }}>Code (รหัส)</TableCell>
                 <TableCell sx={{ fontWeight: 700, bgcolor: '#f8fafc' }}>Name (ชื่อยา / เวชภัณฑ์)</TableCell>
+                <TableCell sx={{ fontWeight: 700, bgcolor: '#f8fafc' }}>Location</TableCell>
                 <TableCell align="center" sx={{ fontWeight: 700, bgcolor: '#f8fafc' }}>ยอดในระบบหลัก</TableCell>
                 <TableCell align="center" sx={{ fontWeight: 700, bgcolor: '#f8fafc' }}>นับได้จริง</TableCell>
                 <TableCell align="center" sx={{ fontWeight: 700, bgcolor: '#f8fafc' }}>ผลต่าง (Diff)</TableCell>
@@ -858,7 +914,7 @@ export const StockReconciliationView: React.FC<StockReconciliationViewProps> = (
             <TableBody>
               {filteredItems.length === 0 ? (
                 <TableRow>
-                  <TableCell colSpan={9} align="center" sx={{ py: 6 }}>
+                  <TableCell colSpan={10} align="center" sx={{ py: 6 }}>
                     <Typography variant="body1" color="text.secondary">
                       ไม่พบข้อมูลที่ตรงกับเงื่อนไข
                     </Typography>
@@ -885,6 +941,24 @@ export const StockReconciliationView: React.FC<StockReconciliationViewProps> = (
                       </TableCell>
                       <TableCell sx={{ fontWeight: 600 }}>
                         {row.itemName}
+                      </TableCell>
+                      <TableCell sx={{ whiteSpace: 'nowrap' }}>
+                        {row.location ? (
+                          <Chip
+                            label={row.location}
+                            size="small"
+                            sx={{
+                              fontWeight: 700,
+                              bgcolor: alpha('#0d9488', 0.1),
+                              color: '#0f766e',
+                              borderRadius: 1.5,
+                            }}
+                          />
+                        ) : (
+                          <Typography variant="caption" color="text.secondary">
+                            -
+                          </Typography>
+                        )}
                       </TableCell>
                       <TableCell align="center">
                         {sys !== undefined ? (
@@ -980,7 +1054,7 @@ export const StockReconciliationView: React.FC<StockReconciliationViewProps> = (
           <Stack spacing={2.5}>
             {/* Column Selectors */}
             <Grid container spacing={2}>
-              <Grid size={{ xs: 12, sm: 6 }}>
+              <Grid size={{ xs: 12, sm: 4 }}>
                 <FormControl fullWidth size="small">
                   <InputLabel>คอลัมน์ Code (รหัสสำหรับ Map)</InputLabel>
                   <Select
@@ -998,7 +1072,7 @@ export const StockReconciliationView: React.FC<StockReconciliationViewProps> = (
                 </FormControl>
               </Grid>
 
-              <Grid size={{ xs: 12, sm: 6 }}>
+              <Grid size={{ xs: 12, sm: 4 }}>
                 <FormControl fullWidth size="small">
                   <InputLabel>คอลัมน์ยอดที่แสดง (ยอดระบบ Main)</InputLabel>
                   <Select
@@ -1007,6 +1081,25 @@ export const StockReconciliationView: React.FC<StockReconciliationViewProps> = (
                     onChange={(e) => setSelectedQtyCol(e.target.value)}
                     disabled={importing}
                   >
+                    {rawHeaders.map((h) => (
+                      <MenuItem key={h} value={h}>
+                        {h}
+                      </MenuItem>
+                    ))}
+                  </Select>
+                </FormControl>
+              </Grid>
+
+              <Grid size={{ xs: 12, sm: 4 }}>
+                <FormControl fullWidth size="small">
+                  <InputLabel>คอลัมน์ Location (ไม่บังคับ)</InputLabel>
+                  <Select
+                    value={selectedLocationCol}
+                    label="คอลัมน์ Location (ไม่บังคับ)"
+                    onChange={(e) => setSelectedLocationCol(e.target.value)}
+                    disabled={importing}
+                  >
+                    <MenuItem value="">— ไม่นำเข้า Location —</MenuItem>
                     {rawHeaders.map((h) => (
                       <MenuItem key={h} value={h}>
                         {h}

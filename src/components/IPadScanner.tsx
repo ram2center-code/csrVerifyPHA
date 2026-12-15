@@ -18,6 +18,7 @@ import {
   Grid,
   List,
   ListItemButton,
+  Autocomplete,
 } from '@mui/material';
 import QrCodeScannerIcon from '@mui/icons-material/QrCodeScanner';
 import StopCircleIcon from '@mui/icons-material/StopCircle';
@@ -37,6 +38,7 @@ import CommentRoundedIcon from '@mui/icons-material/CommentRounded';
 import NumbersRoundedIcon from '@mui/icons-material/NumbersRounded';
 import SearchRoundedIcon from '@mui/icons-material/SearchRounded';
 import CloseRoundedIcon from '@mui/icons-material/CloseRounded';
+import LocationOnRoundedIcon from '@mui/icons-material/LocationOnRounded';
 import { Html5Qrcode, Html5QrcodeSupportedFormats } from 'html5-qrcode';
 
 import type { MasterItem, ScanVerificationResult, EmployeeUser } from '../types';
@@ -68,9 +70,20 @@ export const IPadScanner: FC<IPadScannerProps> = ({ masterItems, onScanResult, c
   // ข้อมูลสำหรับบันทึก (จำนวนเริ่มต้นเป็นค่าว่าง เพื่อให้พิมพ์ตัวเลขได้ทันทีโดยไม่ต้องลบเลข 1)
   const [quantity, setQuantity] = useState<string>('');
   const [qtyError, setQtyError] = useState<string | null>(null);
+  const [itemLocation, setItemLocation] = useState<string>('');
   const [comment, setComment] = useState<string>('');
   const [saveSuccessMsg, setSaveSuccessMsg] = useState<string | null>(null);
   const [isSaved, setIsSaved] = useState(false);
+
+  // รวมรายการ Location ที่เคยมีในระบบเพื่อเป็นตัวเลือกแนะนำขณะกรอก
+  const locationOptions = useMemo(() => {
+    const set = new Set<string>();
+    masterItems.forEach((m) => {
+      const loc = (m.location || '').trim();
+      if (loc) set.add(loc);
+    });
+    return Array.from(set).sort((a, b) => a.localeCompare(b, 'th'));
+  }, [masterItems]);
 
   const parsedQuantity: number | null =
     quantity.trim() === '' || Number.isNaN(Number(quantity))
@@ -196,6 +209,7 @@ export const IPadScanner: FC<IPadScannerProps> = ({ masterItems, onScanResult, c
     playBeep('success');
     setQuantity('');
     setQtyError(null);
+    setItemLocation(foundItem.location || '');
     setComment('');
     setLastResult({
       scanTimestamp: new Date().toLocaleTimeString(),
@@ -318,6 +332,7 @@ export const IPadScanner: FC<IPadScannerProps> = ({ masterItems, onScanResult, c
       playBeep('error');
       setQuantity('');
       setQtyError(null);
+      setItemLocation('');
       setComment('');
       setLastResult({
         scanTimestamp: new Date().toLocaleTimeString(),
@@ -346,6 +361,7 @@ export const IPadScanner: FC<IPadScannerProps> = ({ masterItems, onScanResult, c
     setLastResult(null);
     setIsSaved(false);
     setManualCode('');
+    setItemLocation('');
     setComment('');
     setQuantity('');
     setQtyError(null);
@@ -380,8 +396,17 @@ export const IPadScanner: FC<IPadScannerProps> = ({ masterItems, onScanResult, c
       ? `${currentUser.employeeId} - ${currentUser.fullName}`
       : 'iPad Station';
 
+    const cleanLocation = itemLocation.trim();
+    const updatedMatchedItem = lastResult.item
+      ? {
+          ...lastResult.item,
+          location: cleanLocation,
+        }
+      : undefined;
+
     try {
-      // 1. บันทึกลง Supabase scan_audit_logs พร้อม Time stamp, ยอดระบบหลัก, ผลต่าง และรหัสพนักงาน
+      // 1. บันทึกลง Supabase scan_audit_logs พร้อม Time stamp, Location, ยอดระบบหลัก, ผลต่าง และรหัสพนักงาน
+      //    และอัปเดต location ประจำรหัส Code ใน medicine_master อัตโนมัติ
       await saveScanLogToSupabase(
         lastResult.scannedCode,
         lastResult.item,
@@ -389,12 +414,15 @@ export const IPadScanner: FC<IPadScannerProps> = ({ masterItems, onScanResult, c
         comment,
         verifiedBy,
         systemStockQty,
-        diffQty
+        diffQty,
+        cleanLocation
       );
 
-      // 2. อัปเดตข้อมูลให้กับ App ประวัติการสแกน
+      // 2. อัปเดตข้อมูลให้กับ App ประวัติการสแกน และซิงก์ Location กลับเข้า Master Data
       const finalizedResult: ScanVerificationResult = {
         ...lastResult,
+        item: updatedMatchedItem,
+        location: cleanLocation,
         quantity: parsedQuantity,
         systemStockQty: systemStockQty,
         diffQty: diffQty,
@@ -409,8 +437,10 @@ export const IPadScanner: FC<IPadScannerProps> = ({ masterItems, onScanResult, c
           prev && prev.item
             ? {
                 ...prev,
+                location: cleanLocation,
                 item: {
                   ...prev.item,
+                  location: cleanLocation,
                   lastScannedQty: parsedQuantity,
                   lastScannedAt: now.toISOString(),
                   lastComment: comment.trim(),
@@ -1407,6 +1437,47 @@ export const IPadScanner: FC<IPadScannerProps> = ({ masterItems, onScanResult, c
                       * {qtyError}
                     </Typography>
                   )}
+
+                  {/* Location Box (เก็บ/แก้ไข Location ของรหัส Code นี้ได้ทันทีหน้างาน) */}
+                  <Autocomplete
+                    freeSolo
+                    size="small"
+                    options={locationOptions}
+                    value={itemLocation}
+                    onInputChange={(_, newValue) => {
+                      setItemLocation(newValue);
+                      setIsSaved(false);
+                    }}
+                    onChange={(_, newValue) => {
+                      setItemLocation(typeof newValue === 'string' ? newValue : '');
+                      setIsSaved(false);
+                    }}
+                    renderInput={(params) => (
+                      <TextField
+                        {...params}
+                        fullWidth
+                        placeholder="Location / สถานที่จัดเก็บ / ชั้นวาง (เช่น A1-02, ตู้เย็น, คลังยา)"
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter' && !e.defaultPrevented) handleConfirmSave();
+                        }}
+                        slotProps={{
+                          ...params.slotProps,
+                          input: {
+                            ...params.slotProps.input,
+                            startAdornment: (
+                              <>
+                                <InputAdornment position="start">
+                                  <LocationOnRoundedIcon sx={{ fontSize: 18, color: '#0d9488' }} />
+                                </InputAdornment>
+                                {params.slotProps.input?.startAdornment}
+                              </>
+                            ),
+                            sx: { borderRadius: '10px', minHeight: 44, bgcolor: '#f0fdfa' },
+                          },
+                        }}
+                      />
+                    )}
+                  />
 
                   {/* Comment Box */}
                   <TextField

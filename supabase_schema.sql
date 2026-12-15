@@ -11,6 +11,7 @@ CREATE TABLE IF NOT EXISTS public.medicine_master (
     item_name TEXT NOT NULL,                       -- Name ชื่อยา
     medicine_type VARCHAR(255),                    -- MEDICINE TYPE ชนิดยา
     unit_name VARCHAR(100),                        -- Unit Name หน่วยนับ (TAB, BOT, CAP)
+    location VARCHAR(255) DEFAULT NULL,            -- Location สถานที่จัดเก็บ / ชั้นวาง / คลัง
     image_url TEXT,                                -- รูปภาพ
     status VARCHAR(50) DEFAULT 'available',        -- สถานะ
     created_at TIMESTAMP WITH TIME ZONE DEFAULT timezone('utc'::text, now()) NOT NULL,
@@ -61,6 +62,7 @@ ALTER TABLE public.medicine_master ADD COLUMN IF NOT EXISTS system_stock_qty NUM
 ALTER TABLE public.medicine_master ADD COLUMN IF NOT EXISTS system_stock_updated_at TIMESTAMP WITH TIME ZONE DEFAULT NULL;
 
 ALTER TABLE public.scan_audit_logs ADD COLUMN IF NOT EXISTS quantity NUMERIC DEFAULT 1;
+ALTER TABLE public.scan_audit_logs ADD COLUMN IF NOT EXISTS location VARCHAR(255) DEFAULT NULL;
 ALTER TABLE public.scan_audit_logs ADD COLUMN IF NOT EXISTS system_stock_qty NUMERIC DEFAULT NULL;
 ALTER TABLE public.scan_audit_logs ADD COLUMN IF NOT EXISTS diff_qty NUMERIC DEFAULT NULL;
 ALTER TABLE public.scan_audit_logs ADD COLUMN IF NOT EXISTS comment TEXT;

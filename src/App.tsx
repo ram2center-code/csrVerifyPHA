@@ -165,6 +165,7 @@ export default function App() {
   const [historyViewMode, setHistoryViewMode] = useState<'all' | 'latest'>('all');
   const [historyStatusFilter, setHistoryStatusFilter] = useState<'all' | 'matched' | 'not_found'>('all');
   const [historyVerifierFilter, setHistoryVerifierFilter] = useState<string>('all');
+  const [historyLocationFilter, setHistoryLocationFilter] = useState<string>('all');
   const [historyDateFrom, setHistoryDateFrom] = useState<string>('');
   const [historyDateTo, setHistoryDateTo] = useState<string>('');
   const [historySelectedDates, setHistorySelectedDates] = useState<string[]>([]);
@@ -281,6 +282,7 @@ export default function App() {
         if (matchByCode || matchByBarcode) {
           return {
             ...m,
+            ...(result.location !== undefined ? { location: result.location } : {}),
             lastScannedQty: result.quantity ?? 0,
             lastScannedAt: nowIso,
             lastComment: result.comment || '',
@@ -391,11 +393,46 @@ export default function App() {
     return Array.from(set).sort((a, b) => b.localeCompare(a));
   }, [scanHistory]);
 
+  // Map สำหรับดึง Location ของแต่ละ Code จาก masterItems มาช่วยแสดงในประวัติสแกนด้วย
+  const masterLocationLookup = useMemo(() => {
+    const map = new Map<string, string>();
+    masterItems.forEach((m) => {
+      const loc = (m.location || '').trim();
+      if (!loc) return;
+      if (m.itemCode) map.set(m.itemCode.trim().toLowerCase(), loc);
+      if (m.barcode) map.set(m.barcode.trim().toLowerCase(), loc);
+    });
+    return map;
+  }, [masterItems]);
+
+  const getHistoryItemLocation = useCallback(
+    (log: ScanVerificationResult): string => {
+      return (
+        (log.location || '').trim() ||
+        (log.item?.location || '').trim() ||
+        masterLocationLookup.get((log.item?.itemCode || '').trim().toLowerCase()) ||
+        masterLocationLookup.get((log.scannedCode || '').trim().toLowerCase()) ||
+        ''
+      );
+    },
+    [masterLocationLookup]
+  );
+
+  const historyLocationOptions = useMemo(() => {
+    const set = new Set<string>();
+    scanHistory.forEach((log) => {
+      const loc = getHistoryItemLocation(log);
+      if (loc) set.add(loc);
+    });
+    return Array.from(set).sort((a, b) => a.localeCompare(b, 'th'));
+  }, [scanHistory, getHistoryItemLocation]);
+
   const hasActiveHistoryFilter =
     historySearch.trim().length > 0 ||
     historyViewMode !== 'all' ||
     historyStatusFilter !== 'all' ||
     historyVerifierFilter !== 'all' ||
+    historyLocationFilter !== 'all' ||
     historyDateFrom !== '' ||
     historyDateTo !== '' ||
     historySelectedDates.length > 0;
@@ -405,6 +442,7 @@ export default function App() {
     setHistoryViewMode('all');
     setHistoryStatusFilter('all');
     setHistoryVerifierFilter('all');
+    setHistoryLocationFilter('all');
     setHistoryDateFrom('');
     setHistoryDateTo('');
     setHistorySelectedDates([]);
@@ -438,6 +476,10 @@ export default function App() {
       if (historyVerifierFilter !== 'all' && (log.verifiedBy || '').trim() !== historyVerifierFilter) {
         return false;
       }
+      const resolvedLocation = getHistoryItemLocation(log);
+      if (historyLocationFilter !== 'all' && resolvedLocation !== historyLocationFilter) {
+        return false;
+      }
       if (hasRange || hasSpecificDates) {
         const d = extractDateTag(log.savedAt || log.scanTimestamp);
         if (!d) return false;
@@ -453,6 +495,7 @@ export default function App() {
         (log.scannedCode || '').toLowerCase().includes(q) ||
         (log.item?.itemCode || '').toLowerCase().includes(q) ||
         (log.item?.itemName || '').toLowerCase().includes(q) ||
+        resolvedLocation.toLowerCase().includes(q) ||
         (log.verifiedBy || '').toLowerCase().includes(q) ||
         (log.comment || '').toLowerCase().includes(q)
       );
@@ -462,9 +505,11 @@ export default function App() {
     historySearch,
     historyStatusFilter,
     historyVerifierFilter,
+    historyLocationFilter,
     historyDateFrom,
     historyDateTo,
     historySelectedDates,
+    getHistoryItemLocation,
   ]);
 
   const displayedScanHistory = useMemo(() => {
@@ -1287,7 +1332,7 @@ export default function App() {
                             gridTemplateColumns: {
                               xs: '1fr',
                               sm: '1fr 1fr',
-                              lg: '2fr 1.3fr 1fr 1.3fr',
+                              lg: '2fr 1.2fr 1fr 1.15fr 1.15fr',
                             },
                             gap: 1.5,
                             alignItems: 'center',
@@ -1296,7 +1341,7 @@ export default function App() {
                           <TextField
                             size="small"
                             fullWidth
-                            placeholder="ค้นหา Barcode, Code, ชื่อยา/เวชภัณฑ์, ผู้บันทึก หรือหมายเหตุ..."
+                            placeholder="ค้นหา Barcode, Code, ชื่อยา/เวชภัณฑ์, Location, ผู้บันทึก หรือหมายเหตุ..."
                             value={historySearch}
                             onChange={(e) => setHistorySearch(e.target.value)}
                             slotProps={{
@@ -1357,6 +1402,23 @@ export default function App() {
                               {historyVerifierOptions.map((v) => (
                                 <MenuItem key={v} value={v}>
                                   {v}
+                                </MenuItem>
+                              ))}
+                            </Select>
+                          </FormControl>
+
+                          <FormControl size="small" fullWidth>
+                            <InputLabel>Location</InputLabel>
+                            <Select
+                              value={historyLocationFilter}
+                              label="Location"
+                              onChange={(e) => setHistoryLocationFilter(e.target.value)}
+                              sx={{ bgcolor: '#ffffff', borderRadius: '8px' }}
+                            >
+                              <MenuItem value="all">ทุก Location ({historyLocationOptions.length})</MenuItem>
+                              {historyLocationOptions.map((loc) => (
+                                <MenuItem key={loc} value={loc}>
+                                  {loc}
                                 </MenuItem>
                               ))}
                             </Select>
@@ -1601,6 +1663,7 @@ export default function App() {
                               <TableCell sx={{ fontWeight: 700, bgcolor: '#f8fafc' }}>BARCODE ที่สแกน</TableCell>
                               <TableCell sx={{ fontWeight: 700, bgcolor: '#f8fafc' }}>Code (รหัส)</TableCell>
                               <TableCell sx={{ fontWeight: 700, bgcolor: '#f8fafc' }}>Name (ชื่อยา / เวชภัณฑ์)</TableCell>
+                              <TableCell sx={{ fontWeight: 700, bgcolor: '#f8fafc' }}>Location</TableCell>
                               <TableCell align="center" sx={{ fontWeight: 700, bgcolor: '#f8fafc' }}>จำนวน</TableCell>
                               <TableCell sx={{ fontWeight: 700, bgcolor: '#f8fafc' }}>ผู้บันทึก</TableCell>
                               <TableCell sx={{ fontWeight: 700, bgcolor: '#f8fafc' }}>คอมเมนต์ / หมายเหตุ</TableCell>
@@ -1610,7 +1673,7 @@ export default function App() {
                           <TableBody>
                             {displayedScanHistory.length === 0 ? (
                               <TableRow>
-                                <TableCell colSpan={8} align="center" sx={{ py: 6 }}>
+                                <TableCell colSpan={9} align="center" sx={{ py: 6 }}>
                                   <Typography variant="body1" color="text.secondary">
                                     {scanHistory.length === 0
                                       ? 'ยังไม่มีประวัติการสแกน — เปิดแท็บ "iPad Scan Check" เพื่อเริ่มสแกน Barcode'
@@ -1632,6 +1695,24 @@ export default function App() {
                                   </TableCell>
                                   <TableCell sx={{ fontWeight: 600 }}>
                                     {item.item ? item.item.itemName : '(ไม่พบข้อมูลใน Supabase)'}
+                                  </TableCell>
+                                  <TableCell sx={{ whiteSpace: 'nowrap' }}>
+                                    {getHistoryItemLocation(item) ? (
+                                      <Chip
+                                        label={getHistoryItemLocation(item)}
+                                        size="small"
+                                        sx={{
+                                          fontWeight: 700,
+                                          bgcolor: alpha('#0d9488', 0.1),
+                                          color: '#0f766e',
+                                          borderRadius: 1.5,
+                                        }}
+                                      />
+                                    ) : (
+                                      <Typography variant="caption" color="text.secondary">
+                                        -
+                                      </Typography>
+                                    )}
                                   </TableCell>
                                   <TableCell align="center">
                                     <Chip

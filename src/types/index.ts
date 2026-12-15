@@ -40,6 +40,7 @@ export interface SystemStockImportItem {
   barcode?: string;
   itemCode?: string;
   itemName?: string;
+  location?: string;
   systemStockQty: number;
   unitName?: string;
 }
@@ -49,6 +50,7 @@ export interface ScanVerificationResult {
   scannedCode: string;
   found: boolean;
   item?: MasterItem;
+  location?: string;         // สถานที่จัดเก็บ / ชั้นวาง / คลัง ที่บันทึกสำหรับรหัสนี้
   quantity?: number;         // จำนวนที่นับ / ตรวจสอบจริงรอบนี้ (Physical Count)
   systemStockQty?: number;   // ยอดในระบบหลักตอนที่ตรวจ (System Balance)
   diffQty?: number;          // ผลต่าง (Physical - System): ลบ=ขาด, บวก=เกิน, 0=ตรง

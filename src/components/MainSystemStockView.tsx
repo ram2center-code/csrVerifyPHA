@@ -80,9 +80,10 @@ export const MainSystemStockView: React.FC<MainSystemStockViewProps> = ({
 
   // Filters
   const [searchFilter, setSearchFilter] = useState('');
-  const [searchField, setSearchField] = useState<'all' | 'itemCode' | 'barcode' | 'itemName'>('all');
+  const [searchField, setSearchField] = useState<'all' | 'itemCode' | 'barcode' | 'itemName' | 'location'>('all');
   const [medicineTypeFilter, setMedicineTypeFilter] = useState('all');
   const [unitFilter, setUnitFilter] = useState('all');
+  const [locationFilter, setLocationFilter] = useState('all');
   const [stockFilter, setStockFilter] = useState<'has_main' | 'in_stock' | 'zero_stock' | 'missing_main'>('has_main');
   const [displayLimit, setDisplayLimit] = useState<10 | 50 | 'all'>(10);
 
@@ -93,6 +94,7 @@ export const MainSystemStockView: React.FC<MainSystemStockViewProps> = ({
   const [rawRows, setRawRows] = useState<Record<string, any>[]>([]);
   const [selectedCodeCol, setSelectedCodeCol] = useState('');
   const [selectedQtyCol, setSelectedQtyCol] = useState('');
+  const [selectedLocationCol, setSelectedLocationCol] = useState('');
   const [sumDuplicates, setSumDuplicates] = useState(true);
   const [previewFilterMode, setPreviewFilterMode] = useState<'all' | 'matched' | 'unmatched'>('all');
 
@@ -135,6 +137,15 @@ export const MainSystemStockView: React.FC<MainSystemStockViewProps> = ({
     return Array.from(set).sort((a, b) => a.localeCompare(b, 'th'));
   }, [masterItems]);
 
+  const locationOptions = useMemo(() => {
+    const set = new Set<string>();
+    masterItems.forEach((item) => {
+      const val = (item.location || '').trim();
+      if (val) set.add(val);
+    });
+    return Array.from(set).sort((a, b) => a.localeCompare(b, 'th'));
+  }, [masterItems]);
+
   // Lookup Map สำหรับ Preview การ Map จากไฟล์ Main
   const masterLookupMap = useMemo(() => {
     const map = new Map<string, MasterItem>();
@@ -147,8 +158,14 @@ export const MainSystemStockView: React.FC<MainSystemStockViewProps> = ({
 
   const mappedPreviewItems = useMemo(() => {
     if (!selectedCodeCol || !selectedQtyCol || rawRows.length === 0) return [];
-    return buildSystemStockItemsFromMapping(rawRows, selectedCodeCol, selectedQtyCol, sumDuplicates);
-  }, [rawRows, selectedCodeCol, selectedQtyCol, sumDuplicates]);
+    return buildSystemStockItemsFromMapping(
+      rawRows,
+      selectedCodeCol,
+      selectedQtyCol,
+      sumDuplicates,
+      selectedLocationCol
+    );
+  }, [rawRows, selectedCodeCol, selectedQtyCol, sumDuplicates, selectedLocationCol]);
 
   const previewMatchStats = useMemo(() => {
     const matchedItems: typeof mappedPreviewItems = [];
@@ -179,6 +196,7 @@ export const MainSystemStockView: React.FC<MainSystemStockViewProps> = ({
     trimmedSearch.length > 0 ||
     medicineTypeFilter !== 'all' ||
     unitFilter !== 'all' ||
+    locationFilter !== 'all' ||
     stockFilter !== 'has_main';
 
   const handleResetFilters = () => {
@@ -186,6 +204,7 @@ export const MainSystemStockView: React.FC<MainSystemStockViewProps> = ({
     setSearchField('all');
     setMedicineTypeFilter('all');
     setUnitFilter('all');
+    setLocationFilter('all');
     setStockFilter('has_main');
   };
 
@@ -205,21 +224,26 @@ export const MainSystemStockView: React.FC<MainSystemStockViewProps> = ({
       if (unitFilter !== 'all' && (item.unitName || '').trim() !== unitFilter) {
         return false;
       }
+      if (locationFilter !== 'all' && (item.location || '').trim() !== locationFilter) {
+        return false;
+      }
       if (!q) return true;
 
       if (searchField === 'itemCode') return item.itemCode.toLowerCase().includes(q);
       if (searchField === 'barcode') return (item.barcode || '').toLowerCase().includes(q);
       if (searchField === 'itemName') return item.itemName.toLowerCase().includes(q);
+      if (searchField === 'location') return (item.location || '').toLowerCase().includes(q);
 
       return (
         item.itemCode.toLowerCase().includes(q) ||
         (item.barcode || '').toLowerCase().includes(q) ||
         item.itemName.toLowerCase().includes(q) ||
         (item.medicineType && item.medicineType.toLowerCase().includes(q)) ||
-        (item.unitName && item.unitName.toLowerCase().includes(q))
+        (item.unitName && item.unitName.toLowerCase().includes(q)) ||
+        (item.location && item.location.toLowerCase().includes(q))
       );
     });
-  }, [masterItems, stockFilter, medicineTypeFilter, unitFilter, trimmedSearch, searchField]);
+  }, [masterItems, stockFilter, medicineTypeFilter, unitFilter, locationFilter, trimmedSearch, searchField]);
 
   const visibleItems = useMemo(
     () => (displayLimit === 'all' ? filteredItems : filteredItems.slice(0, displayLimit)),
@@ -243,6 +267,7 @@ export const MainSystemStockView: React.FC<MainSystemStockViewProps> = ({
       setRawRows(rows);
       setSelectedCodeCol(detected.codeCol);
       setSelectedQtyCol(detected.qtyCol);
+      setSelectedLocationCol(detected.locationCol);
       setSumDuplicates(true);
       setPreviewFilterMode('all');
       setMappingOpen(true);
@@ -648,7 +673,7 @@ export const MainSystemStockView: React.FC<MainSystemStockViewProps> = ({
               gridTemplateColumns: {
                 xs: '1fr',
                 sm: 'repeat(2, 1fr)',
-                md: '2fr 1fr 1.2fr 1fr',
+                lg: '2fr 1fr 1.15fr 1fr 1.1fr',
               },
               gap: 1.5,
             }}
@@ -663,7 +688,9 @@ export const MainSystemStockView: React.FC<MainSystemStockViewProps> = ({
                   ? 'ค้นหาเฉพาะ BARCODE...'
                   : searchField === 'itemName'
                   ? 'ค้นหาเฉพาะชื่อยา / เวชภัณฑ์ (Name)...'
-                  : 'ค้นหาด้วย Code, BARCODE, ชื่อยา/เวชภัณฑ์ หรือประเภท...'
+                  : searchField === 'location'
+                  ? 'ค้นหาเฉพาะ Location / ชั้นวาง...'
+                  : 'ค้นหาด้วย Code, BARCODE, ชื่อยา/เวชภัณฑ์, Location หรือประเภท...'
               }
               value={searchFilter}
               onChange={(e) => setSearchFilter(e.target.value)}
@@ -685,7 +712,7 @@ export const MainSystemStockView: React.FC<MainSystemStockViewProps> = ({
                 value={searchField}
                 label="ค้นหาจาก"
                 onChange={(e) =>
-                  setSearchField(e.target.value as 'all' | 'itemCode' | 'barcode' | 'itemName')
+                  setSearchField(e.target.value as 'all' | 'itemCode' | 'barcode' | 'itemName' | 'location')
                 }
                 sx={{ borderRadius: 1.5, bgcolor: '#f8fafc' }}
               >
@@ -693,6 +720,7 @@ export const MainSystemStockView: React.FC<MainSystemStockViewProps> = ({
                 <MenuItem value="itemCode">Code (รหัส)</MenuItem>
                 <MenuItem value="barcode">BARCODE</MenuItem>
                 <MenuItem value="itemName">Name (ชื่อยา / เวชภัณฑ์)</MenuItem>
+                <MenuItem value="location">Location (ที่จัดเก็บ)</MenuItem>
               </Select>
             </FormControl>
 
@@ -706,7 +734,7 @@ export const MainSystemStockView: React.FC<MainSystemStockViewProps> = ({
               renderInput={(params) => (
                 <TextField
                   {...params}
-                  label={`ประเภท (ยา / เวชภัณฑ์) (${medicineTypeOptions.length})`}
+                  label={`ประเภท (${medicineTypeOptions.length})`}
                   placeholder="พิมพ์ค้นหาประเภท..."
                   sx={{ '& .MuiOutlinedInput-root': { borderRadius: 1.5, bgcolor: '#f8fafc' } }}
                 />
@@ -723,8 +751,25 @@ export const MainSystemStockView: React.FC<MainSystemStockViewProps> = ({
               renderInput={(params) => (
                 <TextField
                   {...params}
-                  label={`หน่วยนับ (Unit) (${unitOptions.length})`}
+                  label={`หน่วยนับ (${unitOptions.length})`}
                   placeholder="พิมพ์ค้นหาหน่วยนับ..."
+                  sx={{ '& .MuiOutlinedInput-root': { borderRadius: 1.5, bgcolor: '#f8fafc' } }}
+                />
+              )}
+            />
+
+            <Autocomplete
+              size="small"
+              options={locationOptions}
+              value={locationFilter === 'all' ? null : locationFilter}
+              onChange={(_, newValue) => setLocationFilter(newValue || 'all')}
+              noOptionsText="ไม่พบ Location ที่ค้นหา"
+              clearOnEscape
+              renderInput={(params) => (
+                <TextField
+                  {...params}
+                  label={`Location (${locationOptions.length})`}
+                  placeholder="พิมพ์ค้นหา Location..."
                   sx={{ '& .MuiOutlinedInput-root': { borderRadius: 1.5, bgcolor: '#f8fafc' } }}
                 />
               )}
@@ -740,6 +785,7 @@ export const MainSystemStockView: React.FC<MainSystemStockViewProps> = ({
                 <TableCell sx={{ fontWeight: 700, bgcolor: '#f8fafc' }}>Code (รหัส)</TableCell>
                 <TableCell sx={{ fontWeight: 700, bgcolor: '#f8fafc' }}>BARCODE</TableCell>
                 <TableCell sx={{ fontWeight: 700, bgcolor: '#f8fafc' }}>Name (ชื่อยา / เวชภัณฑ์)</TableCell>
+                <TableCell sx={{ fontWeight: 700, bgcolor: '#f8fafc' }}>Location</TableCell>
                 <TableCell sx={{ fontWeight: 700, bgcolor: '#f8fafc' }}>ประเภท</TableCell>
                 <TableCell align="right" sx={{ fontWeight: 700, bgcolor: '#f8fafc' }}>ยอดในระบบหลัก</TableCell>
                 <TableCell align="center" sx={{ fontWeight: 700, bgcolor: '#f8fafc' }}>หน่วยนับ</TableCell>
@@ -749,7 +795,7 @@ export const MainSystemStockView: React.FC<MainSystemStockViewProps> = ({
             <TableBody>
               {isLoading ? (
                 <TableRow>
-                  <TableCell colSpan={7} align="center" sx={{ py: 6 }}>
+                  <TableCell colSpan={8} align="center" sx={{ py: 6 }}>
                     <CircularProgress size={30} />
                     <Typography variant="body2" color="text.secondary" sx={{ mt: 1 }}>
                       กำลังโหลดข้อมูลจาก Supabase...
@@ -758,7 +804,7 @@ export const MainSystemStockView: React.FC<MainSystemStockViewProps> = ({
                 </TableRow>
               ) : filteredItems.length === 0 ? (
                 <TableRow>
-                  <TableCell colSpan={7} align="center" sx={{ py: 6 }}>
+                  <TableCell colSpan={8} align="center" sx={{ py: 6 }}>
                     <Typography variant="body1" sx={{ fontWeight: 700, color: '#475569' }}>
                       {mainItems.length === 0 && stockFilter !== 'missing_main'
                         ? 'ยังไม่มีรายการยอดจากระบบหลัก'
@@ -782,6 +828,24 @@ export const MainSystemStockView: React.FC<MainSystemStockViewProps> = ({
                     </TableCell>
                     <TableCell sx={{ fontWeight: 600, color: '#0f172a' }}>
                       {row.itemName}
+                    </TableCell>
+                    <TableCell sx={{ whiteSpace: 'nowrap' }}>
+                      {row.location ? (
+                        <Chip
+                          label={row.location}
+                          size="small"
+                          sx={{
+                            fontWeight: 700,
+                            bgcolor: alpha('#0d9488', 0.1),
+                            color: '#0f766e',
+                            borderRadius: 1.5,
+                          }}
+                        />
+                      ) : (
+                        <Typography variant="caption" color="text.secondary">
+                          -
+                        </Typography>
+                      )}
                     </TableCell>
                     <TableCell>
                       <Chip
@@ -856,7 +920,7 @@ export const MainSystemStockView: React.FC<MainSystemStockViewProps> = ({
         <DialogContent dividers>
           <Stack spacing={2.5}>
             <Grid container spacing={2}>
-              <Grid size={{ xs: 12, sm: 6 }}>
+              <Grid size={{ xs: 12, sm: 4 }}>
                 <FormControl fullWidth size="small">
                   <InputLabel>คอลัมน์ Code (รหัสสำหรับ Map)</InputLabel>
                   <Select
@@ -874,7 +938,7 @@ export const MainSystemStockView: React.FC<MainSystemStockViewProps> = ({
                 </FormControl>
               </Grid>
 
-              <Grid size={{ xs: 12, sm: 6 }}>
+              <Grid size={{ xs: 12, sm: 4 }}>
                 <FormControl fullWidth size="small">
                   <InputLabel>คอลัมน์ยอดที่แสดง (ยอดระบบ Main)</InputLabel>
                   <Select
@@ -883,6 +947,25 @@ export const MainSystemStockView: React.FC<MainSystemStockViewProps> = ({
                     onChange={(e) => setSelectedQtyCol(e.target.value)}
                     disabled={importing}
                   >
+                    {rawHeaders.map((h) => (
+                      <MenuItem key={h} value={h}>
+                        {h}
+                      </MenuItem>
+                    ))}
+                  </Select>
+                </FormControl>
+              </Grid>
+
+              <Grid size={{ xs: 12, sm: 4 }}>
+                <FormControl fullWidth size="small">
+                  <InputLabel>คอลัมน์ Location (ไม่บังคับ)</InputLabel>
+                  <Select
+                    value={selectedLocationCol}
+                    label="คอลัมน์ Location (ไม่บังคับ)"
+                    onChange={(e) => setSelectedLocationCol(e.target.value)}
+                    disabled={importing}
+                  >
+                    <MenuItem value="">— ไม่นำเข้า Location —</MenuItem>
                     {rawHeaders.map((h) => (
                       <MenuItem key={h} value={h}>
                         {h}

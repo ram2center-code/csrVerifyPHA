@@ -212,11 +212,22 @@ export const searchMasterItemsInSupabase = async (
   if (!clean) return [];
 
   const pattern = `%${clean}%`;
-  const { data, error } = await supabase
+  let { data, error } = await supabase
     .from(TABLE_NAME)
     .select('*')
-    .or(`item_name.ilike.${pattern},item_code.ilike.${pattern},barcode.ilike.${pattern}`)
+    .or(`item_name.ilike.${pattern},item_code.ilike.${pattern},barcode.ilike.${pattern},location.ilike.${pattern}`)
     .limit(limit);
+
+  // Fallback หากตารางบน Supabase ยังไม่ได้เพิ่มคอลัมน์ location
+  if (error && (error.code === 'PGRST204' || error.message.includes('location') || error.message.includes('column'))) {
+    const retry = await supabase
+      .from(TABLE_NAME)
+      .select('*')
+      .or(`item_name.ilike.${pattern},item_code.ilike.${pattern},barcode.ilike.${pattern}`)
+      .limit(limit);
+    data = retry.data;
+    error = retry.error;
+  }
 
   if (error || !data) return [];
 
@@ -397,8 +408,10 @@ export const fetchScanHistoryFromSupabase = async (limit: number = 2000): Promis
             itemCode: rawItemCode,
             itemName: row.item_name || '',
             medicineType: row.medicine_type || '',
+            location: row.location || '',
           }
         : undefined,
+      location: row.location || '',
       quantity: row.quantity !== null && row.quantity !== undefined ? Number(row.quantity) : 1,
       systemStockQty:
         row.system_stock_qty !== null && row.system_stock_qty !== undefined
@@ -862,7 +875,8 @@ export const bulkUploadToSupabase = async (
 };
 
 /**
- * บันทึกประวัติการสแกนขึ้น Supabase (Audit Logs) พร้อมจำนวน คอมเมนต์ และ Timestamp ตอนบันทึก
+ * บันทึกประวัติการสแกนขึ้น Supabase (Audit Logs) พร้อมจำนวน Location คอมเมนต์ และ Timestamp ตอนบันทึก
+ * และอัปเดตคอลัมน์ location ใน medicine_master ให้ตรงกับรหัส Code นั้นอัตโนมัติ (ถ้ามีการระบุ/แก้ไข)
  */
 export const saveScanLogToSupabase = async (
   scannedCode: string,
@@ -871,7 +885,8 @@ export const saveScanLogToSupabase = async (
   comment: string = '',
   verifiedBy: string = 'iPad Station',
   systemStockQty?: number,
-  diffQty?: number
+  diffQty?: number,
+  location?: string
 ): Promise<{ success: boolean; savedAt: string; error?: string }> => {
   const currentIso = new Date().toISOString();
 
@@ -886,26 +901,59 @@ export const saveScanLogToSupabase = async (
       : String(scannedCode || '').trim();
     const qtyNum = Number(quantity);
     const safeQuantity = Number.isFinite(qtyNum) ? qtyNum : 0;
+    const cleanLocation = (location !== undefined ? location : matchedItem?.location || '').trim();
 
-    const { error } = await supabase.from('scan_audit_logs').insert([
-      {
-        scanned_code: barcodeToSave,
-        is_matched: Boolean(matchedItem),
-        item_code: matchedItem?.itemCode || null,
-        item_name: matchedItem?.itemName || null,
-        medicine_type: matchedItem?.medicineType || null,
-        quantity: safeQuantity,
-        system_stock_qty: systemStockQty !== undefined ? Number(systemStockQty) : null,
-        diff_qty: diffQty !== undefined ? Number(diffQty) : null,
-        comment: comment ? comment.trim() : null,
-        verified_by: verifiedBy,
-        saved_at: currentIso,
-      },
-    ]);
+    const fullLogPayload = {
+      scanned_code: barcodeToSave,
+      is_matched: Boolean(matchedItem),
+      item_code: matchedItem?.itemCode || null,
+      item_name: matchedItem?.itemName || null,
+      medicine_type: matchedItem?.medicineType || null,
+      location: cleanLocation || null,
+      quantity: safeQuantity,
+      system_stock_qty: systemStockQty !== undefined ? Number(systemStockQty) : null,
+      diff_qty: diffQty !== undefined ? Number(diffQty) : null,
+      comment: comment ? comment.trim() : null,
+      verified_by: verifiedBy,
+      saved_at: currentIso,
+    };
+
+    let { error } = await supabase.from('scan_audit_logs').insert([fullLogPayload]);
+
+    // Fallback หากตาราง scan_audit_logs บน Supabase ยังไม่ได้เพิ่มคอลัมน์ location
+    if (
+      error &&
+      (error.code === 'PGRST204' ||
+        error.message.includes('location') ||
+        error.message.includes('schema cache'))
+    ) {
+      const { location: _loc, ...coreLogPayload } = fullLogPayload;
+      void _loc;
+      const retry = await supabase.from('scan_audit_logs').insert([coreLogPayload]);
+      error = retry.error;
+    }
 
     if (error) {
       console.error('Failed to log scan to Supabase:', error);
       return { success: false, savedAt: currentIso, error: error.message };
+    }
+
+    // อัปเดต Location ของรหัส Code นี้ลงใน medicine_master ด้วย (ถ้ามีการระบุ/เปลี่ยนแปลงจากหน้าสแกน)
+    if (matchedItem?.itemCode && location !== undefined) {
+      const prevLocation = (matchedItem.location || '').trim();
+      if (cleanLocation !== prevLocation) {
+        const { error: locErr } = await supabase
+          .from(TABLE_NAME)
+          .update({
+            location: cleanLocation || null,
+            updated_at: currentIso,
+          })
+          .ilike('item_code', matchedItem.itemCode.trim());
+
+        if (locErr) {
+          console.warn('Could not sync location to medicine_master:', locErr.message);
+        }
+      }
     }
 
     return { success: true, savedAt: currentIso };
@@ -954,16 +1002,40 @@ export const updateSystemStockInSupabase = async (
         try {
           let matchedRows = 0;
 
+          const cleanLoc = (item.location || '').trim();
+          const updatePayload: Record<string, any> = {
+            system_stock_qty: item.systemStockQty,
+            system_stock_updated_at: nowIso,
+          };
+          if (cleanLoc) {
+            updatePayload.location = cleanLoc;
+          }
+
           // 1. Map ด้วย item_code (Code) ก่อนเป็นหลัก (ไม่สนตัวพิมพ์เล็ก-ใหญ่)
           if (item.itemCode) {
-            const { data, error } = await supabase
+            let { data, error } = await supabase
               .from(TABLE_NAME)
-              .update({
-                system_stock_qty: item.systemStockQty,
-                system_stock_updated_at: nowIso,
-              })
+              .update(updatePayload)
               .ilike('item_code', item.itemCode.trim())
               .select('id');
+
+            // Fallback หากตารางบน Supabase ยังไม่มีคอลัมน์ location
+            if (
+              error &&
+              cleanLoc &&
+              (error.code === 'PGRST204' || error.message.includes('location'))
+            ) {
+              const retry = await supabase
+                .from(TABLE_NAME)
+                .update({
+                  system_stock_qty: item.systemStockQty,
+                  system_stock_updated_at: nowIso,
+                })
+                .ilike('item_code', item.itemCode.trim())
+                .select('id');
+              data = retry.data;
+              error = retry.error;
+            }
 
             if (error) {
               errors.push(`แถวที่ ${rowNum} (${codeKey}): ${error.message}`);
@@ -976,14 +1048,28 @@ export const updateSystemStockInSupabase = async (
           if (matchedRows === 0) {
             const barcodeTarget = (item.barcode || item.itemCode || '').trim();
             if (barcodeTarget) {
-              const { data, error } = await supabase
+              let { data, error } = await supabase
                 .from(TABLE_NAME)
-                .update({
-                  system_stock_qty: item.systemStockQty,
-                  system_stock_updated_at: nowIso,
-                })
+                .update(updatePayload)
                 .eq('barcode', barcodeTarget)
                 .select('id');
+
+              if (
+                error &&
+                cleanLoc &&
+                (error.code === 'PGRST204' || error.message.includes('location'))
+              ) {
+                const retry = await supabase
+                  .from(TABLE_NAME)
+                  .update({
+                    system_stock_qty: item.systemStockQty,
+                    system_stock_updated_at: nowIso,
+                  })
+                  .eq('barcode', barcodeTarget)
+                  .select('id');
+                data = retry.data;
+                error = retry.error;
+              }
 
               if (error) {
                 errors.push(`แถวที่ ${rowNum} (${codeKey}): ${error.message}`);

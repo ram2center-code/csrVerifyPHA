@@ -272,12 +272,21 @@ export const parseExcelFileWithReport = async (file: File): Promise<ParsedExcelR
             lowerKeyMap['หมายเลขlot']
           );
 
-          // 14. Location / Shelf
+          // 14. Location / Shelf / สถานที่จัดเก็บ / คลัง
           const location = cleanExcelValue(
             lowerKeyMap['location'] ||
+            lowerKeyMap['loc'] ||
             lowerKeyMap['shelf'] ||
+            lowerKeyMap['bin'] ||
+            lowerKeyMap['zone'] ||
+            lowerKeyMap['storelocation'] ||
+            lowerKeyMap['stocklocation'] ||
             lowerKeyMap['สถานที่เก็บ'] ||
-            lowerKeyMap['ชั้นวาง']
+            lowerKeyMap['สถานที่จัดเก็บ'] ||
+            lowerKeyMap['ตำแหน่งจัดเก็บ'] ||
+            lowerKeyMap['ชั้นวาง'] ||
+            lowerKeyMap['จุดเก็บ'] ||
+            lowerKeyMap['คลัง']
           );
 
           // Status detection
@@ -477,12 +486,17 @@ export const exportScanHistoryToExcel = (
     return false;
   }
 
-  // สร้าง Map เพื่อดึงหน่วยนับ (Unit Name) ให้ครบแม้ดึงประวัติมาจาก Supabase
+  // สร้าง Map เพื่อดึงหน่วยนับ (Unit Name) และ Location ให้ครบแม้ดึงประวัติมาจาก Supabase
   const unitLookup = new Map<string, string>();
+  const locationLookup = new Map<string, string>();
   masterItems.forEach((m) => {
     if (m.unitName) {
       if (m.barcode) unitLookup.set(m.barcode.trim().toLowerCase(), m.unitName);
       if (m.itemCode) unitLookup.set(m.itemCode.trim().toLowerCase(), m.unitName);
+    }
+    if (m.location) {
+      if (m.barcode) locationLookup.set(m.barcode.trim().toLowerCase(), m.location);
+      if (m.itemCode) locationLookup.set(m.itemCode.trim().toLowerCase(), m.location);
     }
   });
 
@@ -491,6 +505,12 @@ export const exportScanHistoryToExcel = (
       log.item?.unitName ||
       unitLookup.get((log.scannedCode || '').trim().toLowerCase()) ||
       unitLookup.get((log.item?.itemCode || '').trim().toLowerCase()) ||
+      '';
+    const locationName =
+      log.location ||
+      log.item?.location ||
+      locationLookup.get((log.item?.itemCode || '').trim().toLowerCase()) ||
+      locationLookup.get((log.scannedCode || '').trim().toLowerCase()) ||
       '';
 
     const rawBarcode = (log.found ? log.item?.barcode || log.scannedCode || '' : log.scannedCode || '').trim();
@@ -507,6 +527,7 @@ export const exportScanHistoryToExcel = (
       'Code (รหัส)': itemCode,
       'Name (ชื่อยา / เวชภัณฑ์)': log.item?.itemName || (log.found ? '' : 'ไม่พบใน Supabase'),
       'ประเภท (Type)': log.item?.medicineType || '',
+      'Location (ที่จัดเก็บ)': locationName,
       'จำนวนที่นับ (Physical)': log.quantity !== undefined ? log.quantity : 0,
       'หน่วยนับ (Unit)': unitName,
     };
@@ -549,6 +570,7 @@ export const exportScanHistoryToExcel = (
     { wch: 16 }, // Code
     { wch: 38 }, // Name
     { wch: 16 }, // ประเภท
+    { wch: 18 }, // Location
     { wch: 16 }, // จำนวนที่นับ
     { wch: 12 }, // หน่วยนับ
   ];
@@ -639,7 +661,7 @@ export const readExcelRawRows = async (
  */
 export const detectMainStockColumns = (
   headers: string[]
-): { codeCol: string; qtyCol: string } => {
+): { codeCol: string; qtyCol: string; locationCol: string } => {
   const normalize = (s: string) => s.trim().toLowerCase().replace(/[\s_.-]/g, '');
 
   const exactCodeKeys = [
@@ -728,9 +750,33 @@ export const detectMainStockColumns = (
     }
   }
 
+  // 3. ตรวจหาคอลัมน์ Location (ถ้ามีในไฟล์ระบบ Main)
+  let locationCol = '';
+  for (const h of headers) {
+    if (h === codeCol || h === qtyCol) continue;
+    const n = normalize(h);
+    if (
+      n === 'location' ||
+      n === 'loc' ||
+      n === 'shelf' ||
+      n === 'bin' ||
+      n === 'zone' ||
+      n.includes('location') ||
+      n.includes('สถานที่') ||
+      n.includes('ชั้นวาง') ||
+      n.includes('ตำแหน่ง') ||
+      n.includes('จุดเก็บ') ||
+      n.includes('คลัง')
+    ) {
+      locationCol = h;
+      break;
+    }
+  }
+
   return {
     codeCol: codeCol || headers[0] || '',
     qtyCol: qtyCol || headers[1] || headers[0] || '',
+    locationCol,
   };
 };
 
@@ -742,7 +788,8 @@ export const buildSystemStockItemsFromMapping = (
   rows: Record<string, any>[],
   codeCol: string,
   qtyCol: string,
-  sumDuplicates: boolean = true
+  sumDuplicates: boolean = true,
+  locationCol: string = ''
 ): SystemStockImportItem[] => {
   if (!codeCol || !qtyCol) return [];
 
@@ -752,7 +799,7 @@ export const buildSystemStockItemsFromMapping = (
   const sampleKeys = rows.length > 0 ? Object.keys(rows[0]) : [];
   const normalize = (s: string) => s.trim().toLowerCase().replace(/[\s_.-]/g, '');
   const nameCol = sampleKeys.find((h) => {
-    if (h === codeCol || h === qtyCol) return false;
+    if (h === codeCol || h === qtyCol || h === locationCol) return false;
     const n = normalize(h);
     return (
       n === 'name' ||
@@ -774,6 +821,7 @@ export const buildSystemStockItemsFromMapping = (
     const parsedQty = parseFloat(rawQtyStr);
     const qty = isNaN(parsedQty) ? 0 : parsedQty;
     const rawName = nameCol ? cleanExcelValue(row[nameCol]) : '';
+    const rawLoc = locationCol ? cleanExcelValue(row[locationCol]) : '';
 
     const mapKey = rawCode.toUpperCase();
     const existing = map.get(mapKey);
@@ -785,10 +833,14 @@ export const buildSystemStockItemsFromMapping = (
       if (!existing.itemName && rawName) {
         existing.itemName = rawName;
       }
+      if (!existing.location && rawLoc) {
+        existing.location = rawLoc;
+      }
     } else {
       map.set(mapKey, {
         itemCode: rawCode,
         itemName: rawName || undefined,
+        location: rawLoc || undefined,
         systemStockQty: qty,
       });
     }
@@ -803,8 +855,8 @@ export const buildSystemStockItemsFromMapping = (
 export const parseSystemStockExcel = async (file: File): Promise<SystemStockImportItem[]> => {
   const { headers, rows } = await readExcelRawRows(file);
   if (rows.length === 0) return [];
-  const { codeCol, qtyCol } = detectMainStockColumns(headers);
-  return buildSystemStockItemsFromMapping(rows, codeCol, qtyCol, true);
+  const { codeCol, qtyCol, locationCol } = detectMainStockColumns(headers);
+  return buildSystemStockItemsFromMapping(rows, codeCol, qtyCol, true, locationCol);
 };
 
 /**
@@ -867,6 +919,7 @@ export const exportReconciliationReportToExcel = (items: MasterItem[]) => {
       'Code (รหัส)': item.itemCode || '',
       'Name (ชื่อยา / เวชภัณฑ์)': item.itemName || '',
       'ประเภท (Type)': item.medicineType || '',
+      'Location (ที่จัดเก็บ)': item.location || '',
       'ยอดในระบบหลัก (System)': systemQty !== null ? systemQty : physicalQty !== null ? 0 : '-',
       'ยอดนับจริง (Physical)': physicalQty !== null ? physicalQty : '-',
       'ผลต่าง (Diff)': diff !== null ? (diff > 0 ? `+${diff}` : diff) : '-',
@@ -902,6 +955,7 @@ export const exportMainSystemStockToExcel = (items: MasterItem[]) => {
     'BARCODE': item.barcode || '',
     'Name (ชื่อยา / เวชภัณฑ์)': item.itemName || '',
     'ประเภท (Type)': item.medicineType || '',
+    'Location (ที่จัดเก็บ)': item.location || '',
     'ยอดในระบบหลัก (Main System)': item.systemStockQty ?? 0,
     'Unit Name (หน่วยนับ)': item.unitName || '',
     'อัปเดตล่าสุดเมื่อ': item.systemStockUpdatedAt

@@ -113,9 +113,10 @@ export const MasterDataView: React.FC<MasterDataViewProps> = ({
   const [savingMasterEdit, setSavingMasterEdit] = useState(false);
   const [editMasterError, setEditMasterError] = useState<string | null>(null);
   const [searchFilter, setSearchFilter] = useState('');
-  const [searchField, setSearchField] = useState<'all' | 'barcode' | 'itemCode' | 'itemName'>('all');
+  const [searchField, setSearchField] = useState<'all' | 'barcode' | 'itemCode' | 'itemName' | 'location'>('all');
   const [medicineTypeFilter, setMedicineTypeFilter] = useState<string>('all');
   const [unitFilter, setUnitFilter] = useState<string>('all');
+  const [locationFilter, setLocationFilter] = useState<string>('all');
   const [displayLimit, setDisplayLimit] = useState<10 | 50 | 'all'>(10);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [showSchemaMigrationSql, setShowSchemaMigrationSql] = useState(false);
@@ -452,13 +453,27 @@ export const MasterDataView: React.FC<MasterDataViewProps> = ({
 
   const trimmedSearch = searchFilter.trim();
   const hasSearchQuery = trimmedSearch.length > 0;
-  const hasActiveFilter = hasSearchQuery || medicineTypeFilter !== 'all' || unitFilter !== 'all';
+  const locationOptions = useMemo(() => {
+    const set = new Set<string>();
+    masterItems.forEach((item) => {
+      const val = (item.location || '').trim();
+      if (val) set.add(val);
+    });
+    return Array.from(set).sort((a, b) => a.localeCompare(b, 'th'));
+  }, [masterItems]);
+
+  const hasActiveFilter =
+    hasSearchQuery ||
+    medicineTypeFilter !== 'all' ||
+    unitFilter !== 'all' ||
+    locationFilter !== 'all';
 
   const handleResetFilters = () => {
     setSearchFilter('');
     setSearchField('all');
     setMedicineTypeFilter('all');
     setUnitFilter('all');
+    setLocationFilter('all');
   };
 
   const filteredItems = useMemo(() => {
@@ -469,6 +484,9 @@ export const MasterDataView: React.FC<MasterDataViewProps> = ({
         return false;
       }
       if (unitFilter !== 'all' && (item.unitName || '').trim() !== unitFilter) {
+        return false;
+      }
+      if (locationFilter !== 'all' && (item.location || '').trim() !== locationFilter) {
         return false;
       }
       if (!q) return true;
@@ -482,6 +500,9 @@ export const MasterDataView: React.FC<MasterDataViewProps> = ({
       if (searchField === 'itemName') {
         return item.itemName.toLowerCase().includes(q);
       }
+      if (searchField === 'location') {
+        return (item.location || '').toLowerCase().includes(q);
+      }
 
       return (
         (item.barcode || '').toLowerCase().includes(q) ||
@@ -492,7 +513,7 @@ export const MasterDataView: React.FC<MasterDataViewProps> = ({
         (item.location && item.location.toLowerCase().includes(q))
       );
     });
-  }, [masterItems, trimmedSearch, searchField, medicineTypeFilter, unitFilter]);
+  }, [masterItems, trimmedSearch, searchField, medicineTypeFilter, unitFilter, locationFilter]);
 
   const visibleItems = useMemo(
     () => (displayLimit === 'all' ? filteredItems : filteredItems.slice(0, displayLimit)),
@@ -907,7 +928,7 @@ export const MasterDataView: React.FC<MasterDataViewProps> = ({
               gridTemplateColumns: {
                 xs: '1fr',
                 sm: 'repeat(2, 1fr)',
-                md: '2fr 1fr 1.2fr 1fr',
+                lg: '2fr 1fr 1.15fr 1fr 1.1fr',
               },
               gap: 1.5,
             }}
@@ -923,7 +944,9 @@ export const MasterDataView: React.FC<MasterDataViewProps> = ({
                   ? 'ค้นหาเฉพาะ Code (รหัส)...'
                   : searchField === 'itemName'
                   ? 'ค้นหาเฉพาะชื่อยา / เวชภัณฑ์ (Name)...'
-                  : 'ค้นหาด้วย BARCODE, Code, ชื่อยา/เวชภัณฑ์ หรือประเภท...'
+                  : searchField === 'location'
+                  ? 'ค้นหาเฉพาะ Location / ชั้นวาง...'
+                  : 'ค้นหาด้วย BARCODE, Code, ชื่อยา/เวชภัณฑ์, Location หรือประเภท...'
               }
               value={searchFilter}
               onChange={(e) => setSearchFilter(e.target.value)}
@@ -945,13 +968,16 @@ export const MasterDataView: React.FC<MasterDataViewProps> = ({
               <Select
                 value={searchField}
                 label="ค้นหาจาก"
-                onChange={(e) => setSearchField(e.target.value as 'all' | 'barcode' | 'itemCode' | 'itemName')}
+                onChange={(e) =>
+                  setSearchField(e.target.value as 'all' | 'barcode' | 'itemCode' | 'itemName' | 'location')
+                }
                 sx={{ borderRadius: 1.5, bgcolor: '#f8fafc' }}
               >
                 <MenuItem value="all">ทุกคอลัมน์</MenuItem>
                 <MenuItem value="barcode">BARCODE</MenuItem>
                 <MenuItem value="itemCode">Code (รหัส)</MenuItem>
                 <MenuItem value="itemName">Name (ชื่อยา / เวชภัณฑ์)</MenuItem>
+                <MenuItem value="location">Location (ที่จัดเก็บ)</MenuItem>
               </Select>
             </FormControl>
 
@@ -966,7 +992,7 @@ export const MasterDataView: React.FC<MasterDataViewProps> = ({
               renderInput={(params) => (
                 <TextField
                   {...params}
-                  label={`ประเภท (ยา / เวชภัณฑ์) (${medicineTypeOptions.length})`}
+                  label={`ประเภท (${medicineTypeOptions.length})`}
                   placeholder="พิมพ์ค้นหาประเภท..."
                   sx={{ '& .MuiOutlinedInput-root': { borderRadius: 1.5, bgcolor: '#f8fafc' } }}
                 />
@@ -984,8 +1010,26 @@ export const MasterDataView: React.FC<MasterDataViewProps> = ({
               renderInput={(params) => (
                 <TextField
                   {...params}
-                  label={`หน่วยนับ (Unit) (${unitOptions.length})`}
+                  label={`หน่วยนับ (${unitOptions.length})`}
                   placeholder="พิมพ์ค้นหาหน่วยนับ..."
+                  sx={{ '& .MuiOutlinedInput-root': { borderRadius: 1.5, bgcolor: '#f8fafc' } }}
+                />
+              )}
+            />
+
+            {/* ฟิลเตอร์ Location (สถานที่จัดเก็บ / ชั้นวาง) */}
+            <Autocomplete
+              size="small"
+              options={locationOptions}
+              value={locationFilter === 'all' ? null : locationFilter}
+              onChange={(_, newValue) => setLocationFilter(newValue || 'all')}
+              noOptionsText="ไม่พบ Location ที่ค้นหา"
+              clearOnEscape
+              renderInput={(params) => (
+                <TextField
+                  {...params}
+                  label={`Location (${locationOptions.length})`}
+                  placeholder="พิมพ์ค้นหา Location..."
                   sx={{ '& .MuiOutlinedInput-root': { borderRadius: 1.5, bgcolor: '#f8fafc' } }}
                 />
               )}
@@ -1010,6 +1054,7 @@ export const MasterDataView: React.FC<MasterDataViewProps> = ({
                   <TableCell sx={{ fontWeight: 700, bgcolor: '#f8fafc' }}>Code (รหัส)</TableCell>
                   <TableCell sx={{ fontWeight: 700, bgcolor: '#f8fafc' }}>BARCODE (รหัสสแกน)</TableCell>
                   <TableCell sx={{ fontWeight: 700, bgcolor: '#f8fafc' }}>Name (ชื่อยา / เวชภัณฑ์)</TableCell>
+                  <TableCell sx={{ fontWeight: 700, bgcolor: '#f8fafc' }}>Location (ที่จัดเก็บ)</TableCell>
                   <TableCell sx={{ fontWeight: 700, bgcolor: '#f8fafc' }}>Package / Standard</TableCell>
                   <TableCell sx={{ fontWeight: 700, bgcolor: '#f8fafc' }}>Unit (หน่วย)</TableCell>
                   {isAdmin && (
@@ -1022,7 +1067,7 @@ export const MasterDataView: React.FC<MasterDataViewProps> = ({
               <TableBody>
                 {visibleItems.length === 0 ? (
                   <TableRow>
-                    <TableCell colSpan={isAdmin ? 7 : 6} align="center" sx={{ py: 6 }}>
+                    <TableCell colSpan={isAdmin ? 8 : 7} align="center" sx={{ py: 6 }}>
                       <Typography variant="body1" color="text.secondary">
                         {masterItems.length === 0
                           ? isAdmin
@@ -1056,8 +1101,26 @@ export const MasterDataView: React.FC<MasterDataViewProps> = ({
                       <TableCell sx={{ fontWeight: 700, color: '#0f172a' }}>
                         {row.itemName}
                       </TableCell>
+                      <TableCell sx={{ whiteSpace: 'nowrap' }}>
+                        {row.location ? (
+                          <Chip
+                            label={row.location}
+                            size="small"
+                            sx={{
+                              fontWeight: 700,
+                              bgcolor: alpha('#0d9488', 0.1),
+                              color: '#0f766e',
+                              borderRadius: 1.5,
+                            }}
+                          />
+                        ) : (
+                          <Typography variant="caption" color="text.secondary">
+                            -
+                          </Typography>
+                        )}
+                      </TableCell>
                       <TableCell sx={{ color: '#475569', fontSize: '0.82rem', whiteSpace: 'nowrap' }}>
-                        {row.standardPack || row.packageUnit || row.location ? (
+                        {row.standardPack || row.packageUnit ? (
                           <Box>
                             {row.standardPack && (
                               <Typography variant="body2" sx={{ fontWeight: 700, fontSize: '0.82rem', color: '#0f172a' }}>
@@ -1067,11 +1130,6 @@ export const MasterDataView: React.FC<MasterDataViewProps> = ({
                             {row.packageUnit && (
                               <Typography variant="caption" sx={{ color: '#64748b', display: 'block' }}>
                                 Package: {row.packageUnit}
-                              </Typography>
-                            )}
-                            {row.location && (
-                              <Typography variant="caption" sx={{ color: '#0f766e', fontWeight: 700, display: 'block' }}>
-                                Location: {row.location}
                               </Typography>
                             )}
                           </Box>
