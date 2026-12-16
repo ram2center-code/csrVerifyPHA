@@ -913,8 +913,12 @@ export const exportReconciliationReportToExcel = (items: MasterItem[]) => {
 
     if (physicalQty !== null) {
       const effectiveSystemQty = systemQty !== null ? systemQty : 0;
-      diff = physicalQty - effectiveSystemQty;
+      const rawDiff = physicalQty - effectiveSystemQty;
+      diff = rawDiff === 0 ? 0 : rawDiff;
       diffStatus = diff === 0 ? 'ตรงกัน' : 'ไม่ตรงกัน';
+    } else if (systemQty !== null) {
+      const rawDiff = -systemQty;
+      diff = rawDiff === 0 ? 0 : rawDiff;
     }
 
     return {

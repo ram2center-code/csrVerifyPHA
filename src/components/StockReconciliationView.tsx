@@ -71,7 +71,16 @@ export const StockReconciliationView: React.FC<StockReconciliationViewProps> = (
   const [searchFilter, setSearchFilter] = useState('');
   const [searchField, setSearchField] = useState<'all' | 'itemCode' | 'barcode' | 'itemName' | 'location' | 'verifier'>('all');
   const [statusFilter, setStatusFilter] = useState<
-    'all' | 'counted' | 'match' | 'diff' | 'over' | 'under' | 'not_in_main' | 'uncounted'
+    | 'all'
+    | 'counted'
+    | 'match'
+    | 'diff'
+    | 'over'
+    | 'under'
+    | 'not_in_main'
+    | 'main_gt0_uncounted'
+    | 'main_uncounted'
+    | 'uncounted'
   >('all');
   const [medicineTypeFilter, setMedicineTypeFilter] = useState<string>('all');
   const [locationFilter, setLocationFilter] = useState<string>('all');
@@ -148,6 +157,12 @@ export const StockReconciliationView: React.FC<StockReconciliationViewProps> = (
   const totalItems = masterItems.length;
   const countedItems = masterItems.filter((i) => i.lastScannedQty !== undefined);
   const uncountedCount = totalItems - countedItems.length;
+  const mainUncountedCount = masterItems.filter(
+    (i) => i.systemStockQty !== undefined && i.lastScannedQty === undefined
+  ).length;
+  const mainGt0UncountedCount = masterItems.filter(
+    (i) => i.systemStockQty !== undefined && i.systemStockQty > 0 && i.lastScannedQty === undefined
+  ).length;
 
   let matchCount = 0;
   let overCount = 0;
@@ -305,6 +320,8 @@ export const StockReconciliationView: React.FC<StockReconciliationViewProps> = (
     over: 'เฉพาะยอดเกิน (+)',
     under: 'เฉพาะยอดขาด (-)',
     not_in_main: 'ไม่มีในระบบหลัก',
+    main_gt0_uncounted: 'มีจำนวนในระบบหลัก (>0) แต่ยังไม่นับ',
+    main_uncounted: 'มียอดในระบบหลัก (รวม 0) แต่ยังไม่นับ',
     uncounted: 'ยังไม่ได้นับจริง',
   };
 
@@ -351,6 +368,12 @@ export const StockReconciliationView: React.FC<StockReconciliationViewProps> = (
       const effectiveSys = sys ?? 0;
 
       if (statusFilter === 'uncounted') return phys === undefined;
+      if (statusFilter === 'main_gt0_uncounted') {
+        return sys !== undefined && sys > 0 && phys === undefined;
+      }
+      if (statusFilter === 'main_uncounted') {
+        return sys !== undefined && phys === undefined;
+      }
       if (statusFilter === 'counted') return phys !== undefined;
       if (statusFilter === 'match') return phys !== undefined && phys - effectiveSys === 0;
       if (statusFilter === 'diff') return phys !== undefined && phys - effectiveSys !== 0;
@@ -362,8 +385,17 @@ export const StockReconciliationView: React.FC<StockReconciliationViewProps> = (
 
     if (sortBy === 'default') return matched;
 
-    const getDiff = (item: MasterItem): number | null =>
-      item.lastScannedQty !== undefined ? item.lastScannedQty - (item.systemStockQty ?? 0) : null;
+    const getDiff = (item: MasterItem): number | null => {
+      if (item.lastScannedQty !== undefined) {
+        const d = item.lastScannedQty - (item.systemStockQty ?? 0);
+        return d === 0 ? 0 : d;
+      }
+      if (item.systemStockQty !== undefined) {
+        const d = -item.systemStockQty;
+        return d === 0 ? 0 : d;
+      }
+      return null;
+    };
 
     return [...matched].sort((a, b) => {
       if (sortBy === 'latest_scan') {
@@ -801,6 +833,8 @@ export const StockReconciliationView: React.FC<StockReconciliationViewProps> = (
                       | 'over'
                       | 'under'
                       | 'not_in_main'
+                      | 'main_gt0_uncounted'
+                      | 'main_uncounted'
                       | 'uncounted'
                   )
                 }
@@ -813,7 +847,13 @@ export const StockReconciliationView: React.FC<StockReconciliationViewProps> = (
                 <MenuItem value="over">เฉพาะยอดเกิน + ({overCount})</MenuItem>
                 <MenuItem value="under">เฉพาะยอดขาด - ({underCount})</MenuItem>
                 <MenuItem value="not_in_main">ไม่มีในระบบหลัก (นับแล้ว)</MenuItem>
-                <MenuItem value="uncounted">ยังไม่ได้นับจริง ({uncountedCount})</MenuItem>
+                <MenuItem value="main_gt0_uncounted">
+                  มีจำนวนในระบบหลัก (&gt;0) แต่ยังไม่นับ ({mainGt0UncountedCount})
+                </MenuItem>
+                <MenuItem value="main_uncounted">
+                  มียอดในระบบหลัก (รวม 0) แต่ยังไม่นับ ({mainUncountedCount})
+                </MenuItem>
+                <MenuItem value="uncounted">ยังไม่ได้นับจริงทั้งหมด ({uncountedCount})</MenuItem>
               </Select>
             </FormControl>
 
@@ -925,7 +965,13 @@ export const StockReconciliationView: React.FC<StockReconciliationViewProps> = (
                   const sys = row.systemStockQty;
                   const phys = row.lastScannedQty;
                   const effectiveSys = sys ?? 0;
-                  const diff: number | null = phys !== undefined ? phys - effectiveSys : null;
+                  const rawDiff: number | null =
+                    phys !== undefined
+                      ? phys - effectiveSys
+                      : sys !== undefined
+                      ? -sys
+                      : null;
+                  const diff: number | null = rawDiff === 0 ? 0 : rawDiff;
 
                   const isMatch = diff === 0;
                   const isOver = diff !== null && diff > 0;
