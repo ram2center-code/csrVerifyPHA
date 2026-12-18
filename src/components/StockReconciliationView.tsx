@@ -78,7 +78,6 @@ export const StockReconciliationView: React.FC<StockReconciliationViewProps> = (
     | 'over'
     | 'under'
     | 'not_in_main'
-    | 'main_gt0_uncounted'
     | 'main_uncounted'
     | 'uncounted'
   >('all');
@@ -159,9 +158,6 @@ export const StockReconciliationView: React.FC<StockReconciliationViewProps> = (
   const uncountedCount = totalItems - countedItems.length;
   const mainUncountedCount = masterItems.filter(
     (i) => i.systemStockQty !== undefined && i.lastScannedQty === undefined
-  ).length;
-  const mainGt0UncountedCount = masterItems.filter(
-    (i) => i.systemStockQty !== undefined && i.systemStockQty > 0 && i.lastScannedQty === undefined
   ).length;
 
   let matchCount = 0;
@@ -320,7 +316,6 @@ export const StockReconciliationView: React.FC<StockReconciliationViewProps> = (
     over: 'เฉพาะยอดเกิน (+)',
     under: 'เฉพาะยอดขาด (-)',
     not_in_main: 'ไม่มีในระบบหลัก',
-    main_gt0_uncounted: 'มีจำนวนในระบบหลัก (>0) แต่ยังไม่นับ',
     main_uncounted: 'มียอดในระบบหลัก (รวม 0) แต่ยังไม่นับ',
     uncounted: 'ยังไม่ได้นับจริง',
   };
@@ -368,9 +363,6 @@ export const StockReconciliationView: React.FC<StockReconciliationViewProps> = (
       const effectiveSys = sys ?? 0;
 
       if (statusFilter === 'uncounted') return phys === undefined;
-      if (statusFilter === 'main_gt0_uncounted') {
-        return sys !== undefined && sys > 0 && phys === undefined;
-      }
       if (statusFilter === 'main_uncounted') {
         return sys !== undefined && phys === undefined;
       }
@@ -833,7 +825,6 @@ export const StockReconciliationView: React.FC<StockReconciliationViewProps> = (
                       | 'over'
                       | 'under'
                       | 'not_in_main'
-                      | 'main_gt0_uncounted'
                       | 'main_uncounted'
                       | 'uncounted'
                   )
@@ -847,9 +838,6 @@ export const StockReconciliationView: React.FC<StockReconciliationViewProps> = (
                 <MenuItem value="over">เฉพาะยอดเกิน + ({overCount})</MenuItem>
                 <MenuItem value="under">เฉพาะยอดขาด - ({underCount})</MenuItem>
                 <MenuItem value="not_in_main">ไม่มีในระบบหลัก (นับแล้ว)</MenuItem>
-                <MenuItem value="main_gt0_uncounted">
-                  มีจำนวนในระบบหลัก (&gt;0) แต่ยังไม่นับ ({mainGt0UncountedCount})
-                </MenuItem>
                 <MenuItem value="main_uncounted">
                   มียอดในระบบหลัก (รวม 0) แต่ยังไม่นับ ({mainUncountedCount})
                 </MenuItem>

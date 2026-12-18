@@ -126,7 +126,8 @@ export const fetchLastScanHistory = async (
       .from('scan_audit_logs')
       .select('quantity, comment, saved_at, scanned_at, verified_by')
       .or(orParts.join(','))
-      .order('saved_at', { ascending: false })
+      .order('saved_at', { ascending: false, nullsFirst: false })
+      .order('id', { ascending: false })
       .limit(1);
 
     if (error || !data || data.length === 0) {
@@ -257,7 +258,45 @@ export const searchMasterItemsInSupabase = async (
 };
 
 /**
- * ดึงข้อมูล Master Data ยาและเวชภัณฑ์ทั้งหมดจาก Supabase (รองรับเกิน 1,000 รายการด้วย Pagination)
+ * ดึงข้อมูลจากตาราง scan_audit_logs แบบแบ่งหน้า (Pagination) ทีละ 1,000 แถว
+ * เพื่อไม่ให้ติดขีดจำกัด max_rows = 1,000 แถวต่อคำขอของ Supabase PostgREST
+ */
+const fetchAllScanAuditLogRows = async (
+  selectColumns: string = '*',
+  maxRows?: number
+): Promise<any[]> => {
+  const allLogs: any[] = [];
+  const PAGE_SIZE = 1000;
+  let from = 0;
+
+  while (true) {
+    const remaining = maxRows !== undefined ? maxRows - allLogs.length : PAGE_SIZE;
+    if (remaining <= 0) break;
+    const chunkSize = Math.min(PAGE_SIZE, remaining);
+
+    const { data, error } = await supabase
+      .from(SCAN_LOGS_TABLE)
+      .select(selectColumns)
+      .order('saved_at', { ascending: false, nullsFirst: false })
+      .order('id', { ascending: false })
+      .range(from, from + chunkSize - 1);
+
+    if (error) {
+      console.warn('Could not fetch scan logs page from Supabase:', error.message);
+      break;
+    }
+
+    if (!data || data.length === 0) break;
+    allLogs.push(...data);
+    if (data.length < chunkSize) break;
+    from += chunkSize;
+  }
+
+  return allLogs;
+};
+
+/**
+ * ดึงข้อมูล Master Data ยาและเวชภัณฑ์ทั้งหมดจาก Supabase (รองรับเกิน 1,000 รายการด้วย Pagination ทั้ง Master และ Scan Logs)
  */
 export const fetchMasterItemsFromSupabase = async (): Promise<MasterItem[]> => {
   if (!isSupabaseConfigured) {
@@ -288,44 +327,52 @@ export const fetchMasterItemsFromSupabase = async (): Promise<MasterItem[]> => {
 
   if (allRows.length === 0) return [];
 
-  // ดึงยอดประวัติสแกนล่าสุดของทุกรายการพร้อมกัน
-  const { data: latestLogs } = await supabase
-    .from('scan_audit_logs')
-    .select('scanned_code, item_code, quantity, saved_at, comment, verified_by')
-    .order('saved_at', { ascending: false })
-    .limit(2000);
+  // ดึงประวัติสแกนทั้งหมดแบบแบ่งหน้า (Pagination) ไม่ให้ประวัติเก่ากว่าลำดับที่ 1,000 หลุดหาย
+  const latestLogs = await fetchAllScanAuditLogRows(
+    'scanned_code, item_code, quantity, saved_at, scanned_at, comment, verified_by'
+  );
 
-  const logMap = new Map<string, { qty: number; savedAt: string; comment?: string; verifiedBy?: string }>();
-  if (latestLogs) {
-    for (const log of latestLogs) {
-      const key1 = log.scanned_code?.trim();
-      const key2 = log.item_code?.trim();
-      if (key1 && !logMap.has(key1)) {
-        logMap.set(key1, {
-          qty: Number(log.quantity),
-          savedAt: log.saved_at,
-          comment: log.comment,
-          verifiedBy: log.verified_by,
-        });
-      }
-      if (key2 && !logMap.has(key2)) {
-        logMap.set(key2, {
-          qty: Number(log.quantity),
-          savedAt: log.saved_at,
-          comment: log.comment,
-          verifiedBy: log.verified_by,
-        });
-      }
+  type ScanSummary = { qty: number; savedAt: string; comment?: string; verifiedBy?: string; itemCode?: string };
+  const codeLogMap = new Map<string, ScanSummary>();
+  const barcodeLogMap = new Map<string, ScanSummary>();
+
+  for (const log of latestLogs) {
+    const savedAt = log.saved_at || log.scanned_at || '';
+    const summary: ScanSummary = {
+      qty: Number(log.quantity),
+      savedAt,
+      comment: log.comment,
+      verifiedBy: log.verified_by,
+      itemCode: log.item_code ? String(log.item_code).trim().toLowerCase() : undefined,
+    };
+
+    const codeKey = summary.itemCode || '';
+    const barcodeKey = log.scanned_code ? String(log.scanned_code).trim().toLowerCase() : '';
+
+    if (codeKey && !codeLogMap.has(codeKey)) {
+      codeLogMap.set(codeKey, summary);
+    }
+    if (barcodeKey && !barcodeLogMap.has(barcodeKey)) {
+      barcodeLogMap.set(barcodeKey, summary);
     }
   }
 
   return allRows.map((row: any) => {
-    const byCode = row.item_code ? logMap.get(String(row.item_code).trim()) : undefined;
-    const byBarcode = row.barcode ? logMap.get(String(row.barcode).trim()) : undefined;
+    const rowCodeKey = row.item_code ? String(row.item_code).trim().toLowerCase() : '';
+    const rowBarcodeKey = row.barcode ? String(row.barcode).trim().toLowerCase() : '';
+
+    const byCode = rowCodeKey ? codeLogMap.get(rowCodeKey) : undefined;
+    const candidateByBarcode = rowBarcodeKey ? barcodeLogMap.get(rowBarcodeKey) : undefined;
+    // ใช้ผลจาก barcode เมื่อไม่มี item_code กำกับอยู่ หรือตรงกับ item_code ของแถวนี้ (ป้องกันบาร์โค้ดซ้ำปนข้าม Code)
+    const byBarcode =
+      candidateByBarcode && (!candidateByBarcode.itemCode || candidateByBarcode.itemCode === rowCodeKey)
+        ? candidateByBarcode
+        : undefined;
+
     // ยึดยอดที่บันทึกล่าสุดเสมอ (ไม่ว่าจะสแกนด้วย Barcode, พิมพ์ Code หรือค้นด้วยชื่อ)
     const scanInfo =
       byCode && byBarcode
-        ? new Date(byCode.savedAt).getTime() >= new Date(byBarcode.savedAt).getTime()
+        ? (new Date(byCode.savedAt).getTime() || 0) >= (new Date(byBarcode.savedAt).getTime() || 0)
           ? byCode
           : byBarcode
         : byCode || byBarcode;
@@ -357,19 +404,13 @@ export const fetchMasterItemsFromSupabase = async (): Promise<MasterItem[]> => {
 };
 
 /**
- * ดึงประวัติการสแกนทั้งหมดจากตาราง scan_audit_logs บน Supabase
+ * ดึงประวัติการสแกนทั้งหมดจากตาราง scan_audit_logs บน Supabase (รองรับเกิน 1,000 รายการด้วย Pagination)
  */
-export const fetchScanHistoryFromSupabase = async (limit: number = 2000): Promise<ScanVerificationResult[]> => {
+export const fetchScanHistoryFromSupabase = async (maxRows?: number): Promise<ScanVerificationResult[]> => {
   if (!isSupabaseConfigured) return [];
 
-  const { data, error } = await supabase
-    .from(SCAN_LOGS_TABLE)
-    .select('*')
-    .order('saved_at', { ascending: false })
-    .limit(limit);
-
-  if (error || !data) {
-    console.warn('Could not fetch scan history from Supabase:', error?.message);
+  const data = await fetchAllScanAuditLogRows('*', maxRows);
+  if (data.length === 0) {
     return [];
   }
 
